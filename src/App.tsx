@@ -6,6 +6,7 @@ import {
   Box,
   Camera,
   Compass,
+  Cpu,
   FileText,
   HeartPulse,
   LayoutDashboard,
@@ -13,13 +14,16 @@ import {
   Orbit,
   Radio,
   Save,
+  ShieldCheck,
   Sparkles,
   Target,
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
+import { CinematicSplashScreen } from './components/CinematicSplashScreen';
 import { ADCSLeosModule } from './modules/ADCSLeosModule';
 import { AIOptimizationModule } from './modules/AIOptimizationModule';
+import { AvionicsDigitalTwinModule } from './modules/AvionicsDigitalTwinModule';
 import { CubeSatDesignerModule } from './modules/CubeSatDesignerModule';
 import { GroundCommsModule } from './modules/GroundCommsModule';
 import { KnowledgeCenterModule } from './modules/KnowledgeCenterModule';
@@ -30,6 +34,7 @@ import { MissionSimulationModule } from './modules/MissionSimulationModule';
 import { OrbitalVisualizationModule } from './modules/OrbitalVisualizationModule';
 import { PayloadObservationModule } from './modules/PayloadObservationModule';
 import { PowerBudgetModule } from './modules/PowerBudgetModule';
+import { SpacecraftVVInspectorModule } from './modules/SpacecraftVVInspectorModule';
 import { SystemHealthModule } from './modules/SystemHealthModule';
 import { MissionProvider, useMission } from './store/missionStore';
 import type { ModuleId } from './types/mission';
@@ -47,14 +52,15 @@ const NAV_GROUPS: NavGroup[] = [
   {
     heading: 'Mission Control',
     items: [
-      { id: 'overview', label: 'Overview Dashboard', icon: LayoutDashboard },
+      { id: 'overview', label: 'Mission Studio', icon: LayoutDashboard },
       { id: 'objective', label: 'Mission Objectives', icon: Target },
     ],
   },
   {
-    heading: 'Spacecraft & Orbit',
+    heading: 'Spacecraft & Avionics',
     items: [
       { id: 'designer3d', label: '3D Bus CAD (3U–12U)', icon: Box },
+      { id: 'avionics-twin', label: 'Avionics & Digital Twin', icon: Cpu },
       { id: 'orbit', label: 'Indian Orbit & 3D Track', icon: Orbit },
       { id: 'adcs', label: 'ADCS, LEOS & CCSDS', icon: Compass },
     ],
@@ -68,8 +74,9 @@ const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    heading: 'Intelligence & Telemetry',
+    heading: 'Intelligence & V&V',
     items: [
+      { id: 'vv-ccsds', label: 'V&V & CCSDS Inspector', icon: ShieldCheck },
       { id: 'ai', label: 'URSC AI Copilot', icon: Sparkles },
       { id: 'simulation', label: 'Mission Simulation', icon: Activity },
       { id: 'health', label: 'System Health', icon: HeartPulse },
@@ -85,10 +92,10 @@ const NAV_GROUPS: NavGroup[] = [
 ];
 
 const TOP_NAV_LINKS: Array<{ id: ModuleId; label: string }> = [
-  { id: 'overview', label: 'Overview' },
+  { id: 'overview', label: 'Mission Studio' },
   { id: 'designer3d', label: '3D Bus' },
-  { id: 'adcs', label: 'ADCS / LEOS' },
-  { id: 'comms', label: 'ISTRAC Comms' },
+  { id: 'avionics-twin', label: 'Avionics Twin' },
+  { id: 'vv-ccsds', label: 'V&V & CCSDS' },
   { id: 'ai', label: 'URSC Copilot' },
 ];
 
@@ -103,6 +110,7 @@ function MissionStudioShell() {
     lastSavedToast,
   } = useMission();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [showSplash, setShowSplash] = useState(true);
 
   const renderModule = () => {
     switch (activeModule) {
@@ -110,6 +118,8 @@ function MissionStudioShell() {
         return <MissionOverviewModule />;
       case 'designer3d':
         return <CubeSatDesignerModule />;
+      case 'avionics-twin':
+        return <AvionicsDigitalTwinModule />;
       case 'objective':
         return <MissionObjectiveModule />;
       case 'orbit':
@@ -122,6 +132,8 @@ function MissionStudioShell() {
         return <PayloadObservationModule />;
       case 'comms':
         return <GroundCommsModule />;
+      case 'vv-ccsds':
+        return <SpacecraftVVInspectorModule />;
       case 'ai':
         return <AIOptimizationModule />;
       case 'simulation':
@@ -137,11 +149,15 @@ function MissionStudioShell() {
     }
   };
 
+  if (showSplash) {
+    return <CinematicSplashScreen onComplete={() => setShowSplash(false)} />;
+  }
+
   return (
     <div className="min-h-screen bg-[#060912] text-slate-100 flex flex-col">
       {/* Clean 3-Zone Top Bar */}
       <header className="sticky top-0 z-30 h-14 bg-[#070b15]/95 border-b border-slate-800/90 px-4 lg:px-6 flex items-center justify-between gap-8">
-        {/* Zone 1: Brand Wordmark */}
+        {/* Zone 1: Brand Wordmark (Click to replay cinematic splash screen) */}
         <div className="flex items-center gap-3 shrink-0">
           <button
             type="button"
@@ -153,8 +169,9 @@ function MissionStudioShell() {
           </button>
           <button
             type="button"
-            onClick={() => setActiveModule('overview')}
-            className="text-base font-display font-bold tracking-tight text-white whitespace-nowrap shrink-0 hover:text-cyan-300 transition-colors"
+            onClick={() => setShowSplash(true)}
+            title="Replay cinematic mission launch screen"
+            className="text-base font-display font-bold tracking-tight text-white whitespace-nowrap shrink-0 hover:text-cyan-300 transition-colors cursor-pointer"
           >
             CubeX Mission Studio
           </button>

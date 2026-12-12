@@ -42,3 +42,64 @@
 input[type="range"] {
   accent-color: #06b6d4;
 }
+
+/* Cinematic Splash Screen GPU-Compositor Motion */
+@keyframes orbitalDrift {
+  0% {
+    transform: scale(1.03) translate3d(0px, 0px, 0);
+  }
+  50% {
+    transform: scale(1.08) translate3d(-12px, -6px, 0);
+  }
+  100% {
+    transform: scale(1.03) translate3d(0px, 0px, 0);
+  }
+}
+
+@keyframes starShimmer {
+  0%, 100% {
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 0.95;
+  }
+}
+
+@keyframes orbitRingSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-orbital-drift {
+  animation: orbitalDrift 24s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-star-shimmer {
+  animation: starShimmer 3.6s ease-in-out infinite;
+  will-change: opacity;
+}
+
+.animate-orbit-ring-slow {
+  animation: orbitRingSpin 18s linear infinite;
+  will-change: transform;
+}
+
+.animate-orbit-ring-reverse {
+  animation: orbitRingSpin 14s linear infinite reverse;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-orbital-drift,
+  .animate-star-shimmer,
+  .animate-orbit-ring-slow,
+  .animate-orbit-ring-reverse {
+    animation: none !important;
+  }
+}
+

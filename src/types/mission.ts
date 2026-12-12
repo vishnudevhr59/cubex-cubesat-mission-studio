@@ -33,6 +33,8 @@ export type ModuleId =
   | 'comms'
   | 'ai'
   | 'simulation'
+  | 'vv-ccsds'
+  | 'avionics-twin'
   | 'health'
   | 'report'
   | 'knowledge';
