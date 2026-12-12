@@ -1,0 +1,6 @@
+{
+  "name": "CubeX Mission Studio",
+  "description": "Intelligent CubeSat Mission Design, 3D Visualization, Orbital Simulation, Power Budget Analysis, and Ground Communication Planning Platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
