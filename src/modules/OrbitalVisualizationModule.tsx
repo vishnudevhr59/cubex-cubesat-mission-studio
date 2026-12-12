@@ -1,10 +1,14 @@
 import React, { useState } from 'react';
-import { Compass, Info, Orbit } from 'lucide-react';
+import { Compass, Info, Orbit, Rocket } from 'lucide-react';
 import { OrbitalViewport3D } from '../components/three/OrbitalViewport3D';
+import { INDIAN_LAUNCH_PROFILES } from '../engine/orbitalPhysics';
 import { useMission } from '../store/missionStore';
+import type { IndianLaunchProfileId } from '../types/mission';
+
+const LAUNCH_PROFILE_ORDER: IndianLaunchProfileId[] = ['pslv-sso', 'sslv-leo', 'poem-platform'];
 
 export const OrbitalVisualizationModule: React.FC = () => {
-  const { activeMission, updateMission, orbitMetrics } = useMission();
+  const { activeMission, updateMission, setLaunchProfile, orbitMetrics } = useMission();
   const [livePos, setLivePos] = useState({
     elapsedMinutes: 0,
     lat: 0,
@@ -16,7 +20,7 @@ export const OrbitalVisualizationModule: React.FC = () => {
   const setOrbitField = (field: 'altitudeKm' | 'inclinationDeg' | 'raanDeg', value: number) => {
     updateMission((prev) => ({
       ...prev,
-      orbit: { ...prev.orbit, [field]: value },
+      orbit: { ...prev.orbit, launchProfile: 'custom', [field]: value },
     }));
   };
 
@@ -25,15 +29,47 @@ export const OrbitalVisualizationModule: React.FC = () => {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-display font-semibold text-white tracking-tight">
-            3D Orbital Visualization & Ground Track
+            3D Orbital Visualization & Indian Launch Profiles
           </h1>
           <p className="text-sm text-slate-400 mt-1">
-            Simplified circular Low Earth Orbit (LEO) propagator illustrating inclination, Earth rotation westward shift, eclipse arc, and ground-station line-of-sight.
+            Configure PSLV Sun-Synchronous, SSLV 450 km Circular LEO, or POEM Orbital Platform trajectories and inspect real-time ISTRAC visibility beams.
           </p>
         </div>
         <div className="text-xs font-mono text-slate-400">
-          Simulated Two-Body Circular Model · J2 & Drag Omitted
+          {INDIAN_LAUNCH_PROFILES[activeMission.orbit.launchProfile].name} · Simulated Circular LEO
         </div>
+      </div>
+
+      {/* Indian Launch Vehicle Orbit Preset Strip */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        {LAUNCH_PROFILE_ORDER.map((id) => {
+          const prof = INDIAN_LAUNCH_PROFILES[id];
+          const active = activeMission.orbit.launchProfile === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setLaunchProfile(id)}
+              className={`text-left p-4 rounded-xl border transition-colors ${
+                active
+                  ? 'bg-cyan-500/12 border-cyan-500/50'
+                  : 'bg-[#0c1220] border-slate-800 hover:border-slate-700'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-display font-semibold text-white flex items-center gap-2">
+                  <Rocket className={`w-4 h-4 ${active ? 'text-cyan-400' : 'text-slate-500'}`} />
+                  {prof.name}
+                </span>
+                <span className="text-[11px] font-mono text-cyan-300">
+                  {prof.altitudeKm} km · {prof.inclinationDeg}°
+                </span>
+              </div>
+              <div className="text-[11px] font-mono text-slate-400 mt-1">{prof.vehicle}</div>
+              <p className="text-xs text-slate-400 mt-2 leading-relaxed">{prof.description}</p>
+            </button>
+          );
+        })}
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-stretch">
@@ -88,7 +124,7 @@ export const OrbitalVisualizationModule: React.FC = () => {
             </div>
 
             <div className="pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs">
-              <span className="text-slate-400">Ground Link Status</span>
+              <span className="text-slate-400">ISTRAC Link Status</span>
               <span className={`font-mono ${livePos.activeStation ? 'text-emerald-400' : 'text-slate-400'}`}>
                 {livePos.activeStation ? `In View: ${livePos.activeStation}` : 'No Station in LOS'}
               </span>
@@ -118,9 +154,9 @@ export const OrbitalVisualizationModule: React.FC = () => {
                   className="w-full"
                 />
                 <div className="flex justify-between text-[11px] text-slate-500 mt-1">
-                  <span>320 km (VLEO)</span>
-                  <span>550 km (Nominal)</span>
-                  <span>850 km (High LEO)</span>
+                  <span>380 km (POEM)</span>
+                  <span>450 km (SSLV)</span>
+                  <span>550 km (PSLV SSO)</span>
                 </div>
               </div>
 
@@ -133,16 +169,16 @@ export const OrbitalVisualizationModule: React.FC = () => {
                   type="range"
                   min={0}
                   max={105}
-                  step={0.5}
+                  step={0.1}
                   value={activeMission.orbit.inclinationDeg}
                   onChange={(e) => setOrbitField('inclinationDeg', Number(e.target.value))}
                   className="w-full"
                 />
-                <div className="flex gap-2 mt-2">
+                <div className="flex flex-wrap gap-2 mt-2">
                   {[
-                    { label: 'ISS 51.6°', val: 51.6 },
-                    { label: 'Polar 90°', val: 90 },
-                    { label: 'SSO 97.5°', val: 97.5 },
+                    { label: 'SSLV 37.2°', val: 37.2 },
+                    { label: 'POEM 55.0°', val: 55.0 },
+                    { label: 'PSLV SSO 97.6°', val: 97.6 },
                   ].map((preset) => (
                     <button
                       key={preset.label}
@@ -179,7 +215,7 @@ export const OrbitalVisualizationModule: React.FC = () => {
                 Demonstration Model Assumptions
               </div>
               <p className="leading-relaxed">
-                Uses a circular Keplerian two-body orbit around a spherical Earth (R = 6,371 km) with constant sidereal rotation (15.04°/hr). Visual orbit altitude is radially exaggerated 2.5× for legibility. Does not connect to live NORAD TLE tracking feeds.
+                Uses a circular Keplerian two-body orbit around a spherical Earth (R = 6,371 km) with constant sidereal rotation (15.04°/hr). Visual orbit altitude is radially exaggerated 2.5× for legibility. Does not connect to live ISTRAC or NORAD tracking feeds.
               </p>
             </div>
           </div>

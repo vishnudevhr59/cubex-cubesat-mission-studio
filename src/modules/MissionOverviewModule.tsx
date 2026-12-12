@@ -5,6 +5,7 @@ import {
   BatteryCharging,
   Box,
   CalendarClock,
+  Compass,
   Orbit,
   Radio,
   Sparkles,
@@ -18,7 +19,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { FORM_FACTOR_SPECS } from '../engine/orbitalPhysics';
+import { FORM_FACTOR_SPECS, INDIAN_LAUNCH_PROFILES } from '../engine/orbitalPhysics';
 import { useMission } from '../store/missionStore';
 
 function formatSimTime(minutes: number): string {
@@ -32,23 +33,28 @@ export const MissionOverviewModule: React.FC = () => {
     activeMission,
     orbitMetrics,
     powerAnalysis,
+    adcsAnalysis,
     groundPasses,
     observationWindows,
     setActiveModule,
   } = useMission();
 
   const totalDownlinkMb = groundPasses.reduce((sum, p) => sum + p.estimatedDownlinkMb, 0);
-  const totalObsMb = observationWindows.reduce((sum, w) => sum + w.estimatedDataMb, 0);
-  const commsSufficient = totalDownlinkMb >= Math.max(activeMission.dataRequirementMbPerDay, totalObsMb) * 0.9;
+  const blrPasses = groundPasses.filter((p) => p.stationCode === 'BLR');
+  const blrWorstMargin =
+    blrPasses.length > 0 ? Math.min(...blrPasses.map((p) => p.linkMarginDb)) : null;
 
   const overallStatus =
-    powerAnalysis.status === 'Deficit'
-      ? { label: 'Power Deficit Alert', tone: 'text-rose-400', symbol: '✖' }
-      : powerAnalysis.status === 'Marginal' || !commsSufficient
+    powerAnalysis.status === 'Deficit' ||
+    adcsAnalysis.saturationRisk === 'Saturated' ||
+    (blrWorstMargin !== null && blrWorstMargin < 0)
+      ? { label: 'Systems Margin Alert', tone: 'text-rose-400', symbol: '✖' }
+      : powerAnalysis.status === 'Marginal' || adcsAnalysis.saturationRisk === 'Approaching Saturation'
       ? { label: 'Design Margin Advisory', tone: 'text-amber-400', symbol: '▲' }
-      : { label: 'Nominal Mission Baseline', tone: 'text-emerald-400', symbol: '●' };
+      : { label: 'URSC Nominal Baseline', tone: 'text-emerald-400', symbol: '●' };
 
   const ffSpec = FORM_FACTOR_SPECS[activeMission.formFactor];
+  const launchProf = INDIAN_LAUNCH_PROFILES[activeMission.orbit.launchProfile];
 
   return (
     <div className="space-y-6">
@@ -59,9 +65,9 @@ export const MissionOverviewModule: React.FC = () => {
             <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-slate-400">
               <span className="text-cyan-400">{activeMission.designation}</span>
               <span aria-hidden="true">·</span>
-              <span>{activeMission.formFactor} CubeSat ({ffSpec.dimensionsCm})</span>
+              <span>{activeMission.formFactor} Bus ({ffSpec.dimensionsCm})</span>
               <span aria-hidden="true">·</span>
-              <span>{activeMission.objective}</span>
+              <span>{launchProf.name}</span>
               <span aria-hidden="true">·</span>
               <span className={overallStatus.tone}>
                 {overallStatus.symbol} {overallStatus.label}
@@ -84,15 +90,15 @@ export const MissionOverviewModule: React.FC = () => {
               className="flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-500 rounded-lg transition-colors whitespace-nowrap"
             >
               <Box className="w-4 h-4" />
-              3D CubeSat CAD
+              3D Bus CAD
             </button>
             <button
               type="button"
-              onClick={() => setActiveModule('simulation')}
+              onClick={() => setActiveModule('adcs')}
               className="flex items-center gap-2 px-4 py-2 text-xs font-medium text-cyan-200 bg-cyan-500/15 border border-cyan-500/35 hover:bg-cyan-500/25 rounded-lg transition-colors whitespace-nowrap"
             >
-              <Activity className="w-4 h-4" />
-              Run Simulation
+              <Compass className="w-4 h-4" />
+              ADCS & LEOS
             </button>
             <button
               type="button"
@@ -100,7 +106,7 @@ export const MissionOverviewModule: React.FC = () => {
               className="flex items-center gap-2 px-4 py-2 text-xs font-medium text-purple-200 bg-purple-500/15 border border-purple-500/35 hover:bg-purple-500/25 rounded-lg transition-colors whitespace-nowrap"
             >
               <Sparkles className="w-4 h-4" />
-              AI Optimizer
+              URSC AI Advisor
             </button>
           </div>
         </div>
@@ -108,43 +114,25 @@ export const MissionOverviewModule: React.FC = () => {
         {/* Core Mission Parameters Strip */}
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4 mt-6 pt-5 border-t border-slate-800/80">
           <div>
-            <div className="text-xs text-slate-400">Configuration</div>
+            <div className="text-xs text-slate-400">Bus & Power Mode</div>
             <div className="text-xl font-mono font-semibold text-white tabular-nums mt-0.5">
               {activeMission.formFactor}
             </div>
-            <div className="text-[11px] text-slate-500">≤ {ffSpec.maxMassKg} kg Envelope</div>
+            <div className="text-[11px] text-cyan-300 truncate">{activeMission.power.busPowerMode}</div>
           </div>
 
           <div>
-            <div className="text-xs text-slate-400">Mission Duration</div>
-            <div className="text-xl font-mono font-semibold text-white tabular-nums mt-0.5">
-              {activeMission.durationMonths} <span className="text-xs text-slate-400">mo</span>
-            </div>
-            <div className="text-[11px] text-slate-500">Planned LEO Lifetime</div>
-          </div>
-
-          <div>
-            <div className="text-xs text-slate-400">Orbital Altitude</div>
+            <div className="text-xs text-slate-400">Orbital Profile</div>
             <div className="text-xl font-mono font-semibold text-cyan-300 tabular-nums mt-0.5">
               {activeMission.orbit.altitudeKm} <span className="text-xs text-slate-400">km</span>
             </div>
             <div className="text-[11px] text-slate-500">
-              {orbitMetrics.velocityKmS.toFixed(2)} km/s · {orbitMetrics.periodMinutes.toFixed(1)} min
+              {activeMission.orbit.inclinationDeg.toFixed(1)}° · {orbitMetrics.periodMinutes.toFixed(1)} min
             </div>
           </div>
 
           <div>
-            <div className="text-xs text-slate-400">Inclination</div>
-            <div className="text-xl font-mono font-semibold text-cyan-300 tabular-nums mt-0.5">
-              {activeMission.orbit.inclinationDeg.toFixed(1)}°
-            </div>
-            <div className="text-[11px] text-slate-500">
-              {orbitMetrics.orbitsPerDay.toFixed(1)} orbits/day
-            </div>
-          </div>
-
-          <div>
-            <div className="text-xs text-slate-400">Power Margin</div>
+            <div className="text-xs text-slate-400">EPS Power Margin</div>
             <div
               className={`text-xl font-mono font-semibold tabular-nums mt-0.5 ${
                 powerAnalysis.status === 'Nominal'
@@ -158,12 +146,52 @@ export const MissionOverviewModule: React.FC = () => {
               {powerAnalysis.operationalMarginPct}%
             </div>
             <div className="text-[11px] text-slate-500">
-              Min SoC {powerAnalysis.minOrbitSoCPct}%
+              Max DoD {powerAnalysis.depthOfDischargePct.toFixed(1)}%
             </div>
           </div>
 
           <div>
-            <div className="text-xs text-slate-400">Downlink Capacity</div>
+            <div className="text-xs text-slate-400">LEOS Pointing / RW</div>
+            <div
+              className={`text-xl font-mono font-semibold tabular-nums mt-0.5 ${
+                adcsAnalysis.saturationRisk === 'Nominal'
+                  ? 'text-purple-300'
+                  : adcsAnalysis.saturationRisk === 'Approaching Saturation'
+                  ? 'text-amber-400'
+                  : 'text-rose-400'
+              }`}
+            >
+              {activeMission.adcs.pointingAccuracyArcsec}&Prime;
+            </div>
+            <div className="text-[11px] text-slate-500">
+              RW Sat {adcsAnalysis.saturationPct}%
+            </div>
+          </div>
+
+          <div>
+            <div className="text-xs text-slate-400">BLR Link Margin</div>
+            <div
+              className={`text-xl font-mono font-semibold tabular-nums mt-0.5 ${
+                blrWorstMargin === null
+                  ? 'text-slate-400'
+                  : blrWorstMargin >= 3
+                  ? 'text-emerald-400'
+                  : blrWorstMargin >= 0
+                  ? 'text-amber-400'
+                  : 'text-rose-400'
+              }`}
+            >
+              {blrWorstMargin !== null
+                ? `${blrWorstMargin >= 0 ? '+' : ''}${blrWorstMargin.toFixed(1)} dB`
+                : 'N/A'}
+            </div>
+            <div className="text-[11px] text-slate-500">
+              {blrPasses.length} BLR passes · {activeMission.comms.band}
+            </div>
+          </div>
+
+          <div>
+            <div className="text-xs text-slate-400">ISTRAC Downlink</div>
             <div className="text-xl font-mono font-semibold text-blue-300 tabular-nums mt-0.5">
               {totalDownlinkMb >= 1000
                 ? `${(totalDownlinkMb / 1024).toFixed(2)}`
@@ -173,7 +201,7 @@ export const MissionOverviewModule: React.FC = () => {
               </span>
             </div>
             <div className="text-[11px] text-slate-500">
-              {groundPasses.length} passes ({activeMission.comms.band})
+              {groundPasses.length} total passes/24h
             </div>
           </div>
         </div>
@@ -181,24 +209,23 @@ export const MissionOverviewModule: React.FC = () => {
 
       {/* Subsystem Status Grid + Power Orbit Curve */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
-        {/* Left: Subsystem Engineering Status */}
         <div className="xl:col-span-5 bg-[#0c1220] border border-slate-800 rounded-xl p-5 space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-base font-display font-semibold text-white">
-              Spacecraft Subsystem Status
+              URSC Spacecraft Subsystem Status
             </h2>
-            <span className="text-xs font-mono text-slate-500">Simulated Baseline</span>
+            <span className="text-xs font-mono text-slate-500">Simulated Workbench</span>
           </div>
 
           <div className="divide-y divide-slate-800/80">
-            <div className="py-3.5 flex items-center justify-between gap-4">
+            <div className="py-3 flex items-center justify-between gap-4">
               <div>
                 <div className="text-sm font-medium text-slate-200 flex items-center gap-2">
                   <BatteryCharging className="w-4 h-4 text-cyan-400" />
-                  Electrical Power Subsystem (EPS)
+                  GaAs EPS ({activeMission.power.busPowerMode})
                 </div>
                 <div className="text-xs text-slate-400 mt-0.5 font-mono tabular-nums">
-                  Avg Gen {powerAnalysis.avgSolarGenerationW} W vs. Load {powerAnalysis.avgTotalConsumptionW} W · {activeMission.power.batteryCapacityWh} Wh Pack
+                  Avg Gen {powerAnalysis.avgSolarGenerationW} W vs. Load {powerAnalysis.avgTotalConsumptionW} W · DoD {powerAnalysis.depthOfDischargePct}%
                 </div>
               </div>
               <button
@@ -216,35 +243,60 @@ export const MissionOverviewModule: React.FC = () => {
               </button>
             </div>
 
-            <div className="py-3.5 flex items-center justify-between gap-4">
+            <div className="py-3 flex items-center justify-between gap-4">
+              <div>
+                <div className="text-sm font-medium text-slate-200 flex items-center gap-2">
+                  <Compass className="w-4 h-4 text-purple-400" />
+                  ADCS & LEOS Star-Tracker
+                </div>
+                <div className="text-xs text-slate-400 mt-0.5 font-mono tabular-nums">
+                  {activeMission.adcs.pointingAccuracyArcsec}&Prime; · RW Peak {(adcsAnalysis.peakMomentumNms * 1000).toFixed(1)} mNms · MTQ {activeMission.adcs.magnetorquerEnabled ? 'ON' : 'OFF'}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveModule('adcs')}
+                className={`text-xs font-mono shrink-0 hover:underline ${
+                  adcsAnalysis.saturationRisk === 'Nominal'
+                    ? 'text-emerald-400'
+                    : adcsAnalysis.saturationRisk === 'Approaching Saturation'
+                    ? 'text-amber-400'
+                    : 'text-rose-400'
+                }`}
+              >
+                {adcsAnalysis.saturationRisk === 'Nominal' ? 'Nominal' : 'Check RW'} →
+              </button>
+            </div>
+
+            <div className="py-3 flex items-center justify-between gap-4">
               <div>
                 <div className="text-sm font-medium text-slate-200 flex items-center gap-2">
                   <Radio className="w-4 h-4 text-blue-400" />
-                  Communications ({activeMission.comms.band})
+                  ISTRAC Network ({activeMission.comms.band})
                 </div>
                 <div className="text-xs text-slate-400 mt-0.5 font-mono tabular-nums">
-                  {activeMission.comms.frequencyMhz} MHz · {activeMission.comms.downlinkRateKbps} kbps · {activeMission.groundStations.filter((g) => g.enabled).length} Stations Active
+                  {activeMission.comms.frequencyMhz} MHz · {activeMission.groundStations.filter((g) => g.enabled).map((g) => g.code).join(', ')}
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setActiveModule('comms')}
                 className={`text-xs font-mono shrink-0 hover:underline ${
-                  commsSufficient ? 'text-emerald-400' : 'text-amber-400'
+                  blrWorstMargin !== null && blrWorstMargin < 0 ? 'text-rose-400' : 'text-emerald-400'
                 }`}
               >
-                {commsSufficient ? 'Nominal' : 'Constrained'} →
+                Link Budget →
               </button>
             </div>
 
-            <div className="py-3.5 flex items-center justify-between gap-4">
+            <div className="py-3 flex items-center justify-between gap-4">
               <div>
                 <div className="text-sm font-medium text-slate-200 flex items-center gap-2">
-                  <Orbit className="w-4 h-4 text-purple-400" />
-                  Orbital Mechanics & Eclipse
+                  <Orbit className="w-4 h-4 text-cyan-300" />
+                  Launch Profile & Eclipse Arc
                 </div>
                 <div className="text-xs text-slate-400 mt-0.5 font-mono tabular-nums">
-                  Sunlit {orbitMetrics.sunlitMinutes.toFixed(1)} min / Eclipse {orbitMetrics.eclipseMinutes.toFixed(1)} min ({(orbitMetrics.eclipseFraction * 100).toFixed(0)}%)
+                  Sunlit {orbitMetrics.sunlitMinutes.toFixed(1)}m / Eclipse {orbitMetrics.eclipseMinutes.toFixed(1)}m · {launchProf.orbitType}
                 </div>
               </div>
               <button
@@ -252,18 +304,18 @@ export const MissionOverviewModule: React.FC = () => {
                 onClick={() => setActiveModule('orbit')}
                 className="text-xs font-mono text-cyan-400 hover:underline shrink-0"
               >
-                Visualize →
+                3D Orbit →
               </button>
             </div>
 
-            <div className="py-3.5 flex items-center justify-between gap-4">
+            <div className="py-3 flex items-center justify-between gap-4">
               <div>
                 <div className="text-sm font-medium text-slate-200 flex items-center gap-2">
-                  <CalendarClock className="w-4 h-4 text-cyan-300" />
+                  <CalendarClock className="w-4 h-4 text-amber-300" />
                   Payload: {activeMission.payloadType}
                 </div>
                 <div className="text-xs text-slate-400 mt-0.5 font-mono tabular-nums">
-                  Duty Cycle {activeMission.power.payloadDutyCyclePct}% · {observationWindows.length} target windows/24h · ~{totalObsMb.toFixed(0)} MB/day
+                  Duty {activeMission.power.payloadDutyCyclePct}% · {observationWindows.length} target windows/24h
                 </div>
               </div>
               <button
@@ -282,10 +334,10 @@ export const MissionOverviewModule: React.FC = () => {
           <div className="flex items-center justify-between mb-4">
             <div>
               <h2 className="text-base font-display font-semibold text-white">
-                Projected 6-Orbit Battery State of Charge
+                Projected 6-Orbit Battery State of Charge ({activeMission.power.busPowerMode})
               </h2>
               <p className="text-xs text-slate-400">
-                Simulated charge/discharge balance across sunlit and eclipse intervals (educational estimate)
+                GaAs triple-junction generation vs. Li-Ion eclipse discharge across sunlit & umbra arcs
               </p>
             </div>
             <button
@@ -293,11 +345,11 @@ export const MissionOverviewModule: React.FC = () => {
               onClick={() => setActiveModule('power')}
               className="flex items-center gap-1 text-xs text-cyan-400 hover:text-cyan-300 whitespace-nowrap"
             >
-              Power Calculator <ArrowRight className="w-3.5 h-3.5" />
+              EPS Analyzer <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
 
-          <div className="h-[245px] w-full">
+          <div className="h-[255px] w-full">
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={powerAnalysis.orbitTimeline} margin={{ top: 6, right: 12, left: -12, bottom: 0 }}>
                 <defs>
@@ -342,7 +394,7 @@ export const MissionOverviewModule: React.FC = () => {
         </div>
       </div>
 
-      {/* Upcoming Observation & Downlink Schedule Preview */}
+      {/* Upcoming Observation & ISTRAC Pass Preview */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="bg-[#0c1220] border border-slate-800 rounded-xl p-5">
           <div className="flex items-center justify-between mb-4">
@@ -359,7 +411,7 @@ export const MissionOverviewModule: React.FC = () => {
           </div>
           {observationWindows.length === 0 ? (
             <div className="text-sm text-slate-400 py-8 text-center">
-              No enabled observation targets intersected this orbital inclination. Enable targets or adjust inclination.
+              No enabled observation targets intersected this orbital inclination.
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -392,41 +444,52 @@ export const MissionOverviewModule: React.FC = () => {
         <div className="bg-[#0c1220] border border-slate-800 rounded-xl p-5">
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-base font-display font-semibold text-white">
-              Predicted Ground Station Passes (Next 24h)
+              ISTRAC Ground Passes & Link Margins (Next 24h)
             </h2>
             <button
               type="button"
               onClick={() => setActiveModule('comms')}
               className="text-xs text-cyan-400 hover:underline"
             >
-              View All ({groundPasses.length})
+              Full Link Budget ({groundPasses.length})
             </button>
           </div>
           {groundPasses.length === 0 ? (
             <div className="text-sm text-slate-400 py-8 text-center">
-              No passes above minimum elevation mask. Enable additional ground stations or adjust orbit.
+              No passes above 10° elevation mask. Enable additional ISTRAC stations.
             </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="text-slate-400 border-b border-slate-800">
                   <tr>
-                    <th className="pb-2 font-medium">Ground Station</th>
+                    <th className="pb-2 font-medium">Station</th>
                     <th className="pb-2 font-medium">AOS</th>
-                    <th className="pb-2 font-medium text-right">Duration</th>
-                    <th className="pb-2 font-medium text-right">Max El</th>
-                    <th className="pb-2 font-medium text-right">Est. Downlink</th>
+                    <th className="pb-2 font-medium text-right">Max El / Az</th>
+                    <th className="pb-2 font-medium text-right">Δf Max</th>
+                    <th className="pb-2 font-medium text-right">Margin</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/60 font-mono tabular-nums">
                   {groundPasses.slice(0, 6).map((p) => (
                     <tr key={p.id} className="text-slate-300">
-                      <td className="py-2.5 font-sans font-medium text-slate-200">{p.stationName}</td>
+                      <td className="py-2.5 font-sans font-medium text-slate-200">{p.stationCode}</td>
                       <td className="py-2.5">{formatSimTime(p.aosMinute)}</td>
-                      <td className="py-2.5 text-right">{p.durationMinutes.toFixed(1)} min</td>
-                      <td className="py-2.5 text-right text-amber-300">{p.maxElevationDeg.toFixed(0)}°</td>
-                      <td className="py-2.5 text-right text-emerald-400">
-                        {p.estimatedDownlinkMb.toFixed(1)} MB
+                      <td className="py-2.5 text-right">
+                        {p.maxElevationDeg.toFixed(0)}° / {p.azimuthAtMaxElDeg.toFixed(0)}°
+                      </td>
+                      <td className="py-2.5 text-right text-slate-400">±{p.maxDopplerKhz} kHz</td>
+                      <td
+                        className={`py-2.5 text-right ${
+                          p.linkStatus === 'Positive'
+                            ? 'text-emerald-400'
+                            : p.linkStatus === 'Marginal'
+                            ? 'text-amber-400'
+                            : 'text-rose-400'
+                        }`}
+                      >
+                        {p.linkMarginDb >= 0 ? '+' : ''}
+                        {p.linkMarginDb.toFixed(1)} dB
                       </td>
                     </tr>
                   ))}

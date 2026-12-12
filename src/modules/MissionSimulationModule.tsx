@@ -13,6 +13,8 @@ import { OrbitalViewport3D } from '../components/three/OrbitalViewport3D';
 import {
   EARTH_RADIUS_KM,
   computeElevationAngleDeg,
+  computeInstantDopplerKhz,
+  computeLinkBudgetDb,
   propagateSubSatellitePoint,
 } from '../engine/orbitalPhysics';
 import { useMission } from '../store/missionStore';
@@ -34,6 +36,10 @@ function createInitialSnapshot(initialSoC: number): SimulationSnapshot {
     activeTargetName: null,
     commsActive: false,
     activeStationName: null,
+    activeStationElDeg: 0,
+    activeStationAzDeg: 0,
+    activeDopplerKhz: 0,
+    activeLinkMarginDb: null,
     dataBufferMb: 24,
     totalDownlinkedMb: 0,
     totalCapturedMb: 0,
@@ -42,7 +48,7 @@ function createInitialSnapshot(initialSoC: number): SimulationSnapshot {
         id: 'init',
         minute: 0,
         type: 'orbit',
-        message: 'Simulation initialized at epoch T+00:00 (Simulated LEO Model).',
+        message: 'Simulation initialized at epoch T+00:00 (URSC / ISTRAC LEO Model).',
       },
     ],
   };
@@ -51,7 +57,7 @@ function createInitialSnapshot(initialSoC: number): SimulationSnapshot {
 export const MissionSimulationModule: React.FC = () => {
   const { activeMission, orbitMetrics } = useMission();
   const [status, setStatus] = useState<'idle' | 'running' | 'paused'>('idle');
-  const [simSpeed, setSimSpeed] = useState<number>(30); // sim minutes per 10 sec => ~3 sim min / sec
+  const [simSpeed, setSimSpeed] = useState<number>(30);
   const [snapshot, setSnapshot] = useState<SimulationSnapshot>(() =>
     createInitialSnapshot(activeMission.power.initialBatterySoC)
   );
@@ -106,25 +112,50 @@ export const MissionSimulationModule: React.FC = () => {
           }
         }
 
-        // Check ground station LOS
+        // Check ISTRAC ground station LOS + Az/El + Doppler + Eb/N0 Link Margin
         let activeStationName: string | null = null;
+        let activeStationElDeg = 0;
+        let activeStationAzDeg = 0;
+        let activeDopplerKhz = 0;
+        let activeLinkMarginDb: number | null = null;
+
         for (const gs of m.groundStations) {
           if (!gs.enabled) continue;
-          const { elevationDeg } = computeElevationAngleDeg(
+          const geom = computeElevationAngleDeg(
             sub.lat,
             sub.lon,
             m.orbit.altitudeKm,
             gs.lat,
             gs.lon
           );
-          if (elevationDeg >= gs.minElevationDeg) {
+          if (geom.elevationDeg >= gs.minElevationDeg) {
             activeStationName = gs.name;
+            activeStationElDeg = geom.elevationDeg;
+            activeStationAzDeg = geom.azimuthDeg;
+            activeDopplerKhz = computeInstantDopplerKhz(m, nextMin, gs.lat, gs.lon);
+            const link = computeLinkBudgetDb({
+              slantRangeKm: geom.slantRangeKm,
+              elevationDeg: geom.elevationDeg,
+              frequencyMhz: m.comms.frequencyMhz,
+              transmitPowerW: m.comms.transmitPowerW,
+              satAntennaGainDbi: m.comms.satAntennaGainDbi,
+              gsGOverTDbK: gs.gOverTDbK,
+              downlinkRateKbps: m.comms.downlinkRateKbps,
+              requiredEbN0Db: m.comms.requiredEbN0Db,
+            });
+            activeLinkMarginDb = link.linkMarginDb;
             break;
           }
         }
 
-        const payloadActive = Boolean(activeTargetName) && prev.batterySoC > m.power.minSafeSoC;
-        const commsActive = Boolean(activeStationName) && prev.dataBufferMb > 1;
+        const payloadActive =
+          m.power.busPowerMode !== 'Eclipse Safe Mode' &&
+          Boolean(activeTargetName) &&
+          prev.batterySoC > m.power.minSafeSoC;
+        const commsActive =
+          Boolean(activeStationName) &&
+          (activeLinkMarginDb ?? -1) >= 0 &&
+          prev.dataBufferMb > 1;
 
         const solarOutputW = sub.isSunlit
           ? m.power.solarPeakGenerationW *
@@ -223,6 +254,10 @@ export const MissionSimulationModule: React.FC = () => {
           activeTargetName,
           commsActive,
           activeStationName,
+          activeStationElDeg,
+          activeStationAzDeg,
+          activeDopplerKhz,
+          activeLinkMarginDb,
           dataBufferMb: nextBufferMb,
           totalCapturedMb: prev.totalCapturedMb + capturedDeltaMb,
           totalDownlinkedMb: prev.totalDownlinkedMb + downlinkedDeltaMb,
@@ -353,16 +388,22 @@ export const MissionSimulationModule: React.FC = () => {
         </div>
 
         <div className="bg-[#0c1220] border border-slate-800 rounded-xl p-4">
-          <div className="text-xs text-slate-400">Ground Link</div>
+          <div className="text-xs text-slate-400">ISTRAC Ground Link</div>
           <div
             className={`text-base font-mono font-semibold mt-1 truncate ${
               snapshot.commsActive ? 'text-emerald-400' : 'text-slate-400'
             }`}
           >
-            {snapshot.commsActive ? 'DOWNLINK TX' : 'IDLE RX'}
+            {snapshot.commsActive
+              ? `TX (${snapshot.activeLinkMarginDb !== null ? `${snapshot.activeLinkMarginDb >= 0 ? '+' : ''}${snapshot.activeLinkMarginDb} dB` : 'LOCK'})`
+              : snapshot.activeStationName
+              ? 'LOS / NO MARGIN'
+              : 'IDLE RX'}
           </div>
-          <div className="text-[11px] text-slate-500 truncate mt-0.5">
-            {snapshot.activeStationName ?? 'Out of station LOS'}
+          <div className="text-[11px] font-mono text-slate-500 truncate mt-0.5">
+            {snapshot.activeStationName
+              ? `El ${snapshot.activeStationElDeg.toFixed(0)}° Az ${snapshot.activeStationAzDeg.toFixed(0)}° · Δf ${snapshot.activeDopplerKhz}k`
+              : 'Out of ISTRAC LOS'}
           </div>
         </div>
 

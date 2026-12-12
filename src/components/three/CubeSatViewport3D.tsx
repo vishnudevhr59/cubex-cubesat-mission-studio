@@ -422,7 +422,7 @@ export const CubeSatViewport3D: React.FC<CubeSatViewport3DProps> = ({
       solarGroup.add(registerMesh(backPanel, 'solar', solarMeshes));
 
       // Hinged Left & Right deployable wings
-      const wingWidth = ff === '6U' ? 1.55 : ff === '3U' ? 1.25 : 0.95;
+      const wingWidth = ff === '12U' ? 2.15 : ff === '6U' ? 1.55 : ff === '3U' ? 1.25 : 0.95;
       const wingHeight = H - 0.08;
       const wingGeo = trackGeo(new THREE.BoxGeometry(wingWidth, wingHeight, 0.035));
       const wingBackGeo = trackGeo(new THREE.BoxGeometry(wingWidth + 0.04, wingHeight + 0.04, 0.02));
@@ -529,7 +529,7 @@ export const CubeSatViewport3D: React.FC<CubeSatViewport3DProps> = ({
       const battGroup = new THREE.Group();
       const battMeshes: THREE.Mesh[] = [];
       const battY = ff === '1U' ? -0.18 : -H * 0.06;
-      const cellCount = ff === '6U' ? 6 : ff === '3U' ? 4 : 2;
+      const cellCount = ff === '12U' ? 8 : ff === '6U' ? 6 : ff === '3U' ? 4 : 2;
       const spacing = 0.22;
       for (let i = 0; i < cellCount; i++) {
         const cell = new THREE.Mesh(
@@ -914,7 +914,7 @@ export const CubeSatViewport3D: React.FC<CubeSatViewport3DProps> = ({
           <div className="flex flex-wrap items-center justify-center gap-4 px-4 py-2.5 bg-[#0b1222]/95 border border-slate-700/80 rounded-xl shadow-xl">
             {/* Form Factor Switcher */}
             <div className="flex items-center gap-1 bg-[#060912] p-1 rounded-lg border border-slate-800">
-              {(['1U', '2U', '3U', '6U'] as CubeSatFormFactor[]).map((ff) => (
+              {(['1U', '2U', '3U', '6U', '12U'] as CubeSatFormFactor[]).map((ff) => (
                 <button
                   key={ff}
                   type="button"

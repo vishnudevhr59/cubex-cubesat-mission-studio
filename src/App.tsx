@@ -5,6 +5,7 @@ import {
   BookOpen,
   Box,
   Camera,
+  Compass,
   FileText,
   HeartPulse,
   LayoutDashboard,
@@ -17,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
+import { ADCSLeosModule } from './modules/ADCSLeosModule';
 import { AIOptimizationModule } from './modules/AIOptimizationModule';
 import { CubeSatDesignerModule } from './modules/CubeSatDesignerModule';
 import { GroundCommsModule } from './modules/GroundCommsModule';
@@ -52,22 +54,23 @@ const NAV_GROUPS: NavGroup[] = [
   {
     heading: 'Spacecraft & Orbit',
     items: [
-      { id: 'designer3d', label: '3D CubeSat Designer', icon: Box },
-      { id: 'orbit', label: 'Orbital Visualization', icon: Orbit },
+      { id: 'designer3d', label: '3D Bus CAD (3U–12U)', icon: Box },
+      { id: 'orbit', label: 'Indian Orbit & 3D Track', icon: Orbit },
+      { id: 'adcs', label: 'ADCS, LEOS & CCSDS', icon: Compass },
     ],
   },
   {
     heading: 'Budgets & Operations',
     items: [
-      { id: 'power', label: 'Power Budget', icon: BatteryCharging },
+      { id: 'power', label: 'GaAs EPS & Power Modes', icon: BatteryCharging },
       { id: 'payload', label: 'Payload & Targets', icon: Camera },
-      { id: 'comms', label: 'Ground Comms', icon: Radio },
+      { id: 'comms', label: 'ISTRAC Link Budget', icon: Radio },
     ],
   },
   {
     heading: 'Intelligence & Telemetry',
     items: [
-      { id: 'ai', label: 'AI Optimization', icon: Sparkles },
+      { id: 'ai', label: 'URSC AI Copilot', icon: Sparkles },
       { id: 'simulation', label: 'Mission Simulation', icon: Activity },
       { id: 'health', label: 'System Health', icon: HeartPulse },
     ],
@@ -75,7 +78,7 @@ const NAV_GROUPS: NavGroup[] = [
   {
     heading: 'Documentation',
     items: [
-      { id: 'report', label: 'Mission Reports', icon: FileText },
+      { id: 'report', label: 'MDR Reports', icon: FileText },
       { id: 'knowledge', label: 'Knowledge Center', icon: BookOpen },
     ],
   },
@@ -83,10 +86,10 @@ const NAV_GROUPS: NavGroup[] = [
 
 const TOP_NAV_LINKS: Array<{ id: ModuleId; label: string }> = [
   { id: 'overview', label: 'Overview' },
-  { id: 'designer3d', label: '3D Designer' },
-  { id: 'orbit', label: 'Orbit' },
-  { id: 'power', label: 'Power' },
-  { id: 'simulation', label: 'Simulation' },
+  { id: 'designer3d', label: '3D Bus' },
+  { id: 'adcs', label: 'ADCS / LEOS' },
+  { id: 'comms', label: 'ISTRAC Comms' },
+  { id: 'ai', label: 'URSC Copilot' },
 ];
 
 function MissionStudioShell() {
@@ -113,6 +116,8 @@ function MissionStudioShell() {
         return <OrbitalVisualizationModule />;
       case 'power':
         return <PowerBudgetModule />;
+      case 'adcs':
+        return <ADCSLeosModule />;
       case 'payload':
         return <PayloadObservationModule />;
       case 'comms':

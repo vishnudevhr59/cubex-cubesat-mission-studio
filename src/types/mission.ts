@@ -1,4 +1,8 @@
-export type CubeSatFormFactor = '1U' | '2U' | '3U' | '6U';
+export type CubeSatFormFactor = '1U' | '2U' | '3U' | '6U' | '12U';
+
+export type IndianLaunchProfileId = 'pslv-sso' | 'sslv-leo' | 'poem-platform' | 'custom';
+
+export type BusPowerMode = 'Nominal' | 'Payload Imaging' | 'Eclipse Safe Mode';
 
 export type MissionObjectiveType =
   | 'Earth Observation'
@@ -24,6 +28,7 @@ export type ModuleId =
   | 'objective'
   | 'orbit'
   | 'power'
+  | 'adcs'
   | 'payload'
   | 'comms'
   | 'ai'
@@ -33,6 +38,9 @@ export type ModuleId =
   | 'knowledge';
 
 export interface PowerBudgetConfig {
+  busPowerMode: BusPowerMode;
+  solarCellAreaM2: number; // Deployed GaAs TJ active area (m^2)
+  solarCellEfficiencyPct: number; // Triple-junction GaAs efficiency (~29.5%)
   solarPeakGenerationW: number; // Peak sunlit solar array power (W)
   solarEfficiencyFactor: number; // Incidence/degradation factor (0.5 - 0.95)
   batteryCapacityWh: number; // Nominal battery pack capacity (Wh)
@@ -49,6 +57,38 @@ export interface PowerBudgetConfig {
   commsDutyCyclePct: number; // % of orbit transmitter is active
 }
 
+export interface ADCSConfig {
+  starTrackerModel: string; // e.g. LEOS Micro Star Sensor (MSS)
+  sunSensorModel: string; // e.g. LEOS Digital Fine Sun Sensor (DFSS)
+  pointingAccuracyArcsec: number; // 3-axis pointing accuracy in arcseconds
+  jitterArcsecPerSec: number; // Stability rate
+  reactionWheelMaxNms: number; // Wheel saturation capacity (Nms)
+  initialMomentumNms: number; // Starting stored angular momentum (Nms)
+  disturbanceTorqueMicroNm: number; // Combined environmental disturbance torque (uNm)
+  slewDutyCyclePct: number; // % of orbit performing target/ground pointing slews
+  magnetorquerEnabled: boolean; // Active B-dot / momentum dumping enabled
+  magnetorquerDipoleAm2: number; // MTQ magnetic dipole moment (A*m^2)
+  ccsdsApidHex: string; // Default telemetry APID e.g. "0x024"
+}
+
+export interface ADCSAnalysisResult {
+  peakMomentumNms: number;
+  endMomentumNms: number;
+  saturationPct: number;
+  saturationRisk: 'Nominal' | 'Approaching Saturation' | 'Saturated';
+  detumbleTimeMinutes: number;
+  netMomentumPerOrbitNms: number;
+  pointingMode: string;
+  timeline: Array<{
+    minute: number;
+    orbitNumber: number;
+    momentumNms: number;
+    saturationPct: number;
+    pointingErrorArcsec: number;
+    mtqActive: boolean;
+  }>;
+}
+
 export interface ObservationTarget {
   id: string;
   name: string;
@@ -63,12 +103,14 @@ export interface ObservationTarget {
 
 export interface GroundStation {
   id: string;
+  code: string;
   name: string;
   country: string;
   lat: number;
   lon: number;
   minElevationDeg: number;
   antennaGainDbi: number;
+  gOverTDbK: number; // Ground station G/T figure of merit (dB/K)
   enabled: boolean;
 }
 
@@ -77,13 +119,16 @@ export interface CommsConfig {
   frequencyMhz: number;
   downlinkRateKbps: number;
   transmitPowerW: number;
+  satAntennaGainDbi: number;
+  requiredEbN0Db: number;
   antennaType: string;
   protocol: string;
 }
 
 export interface OrbitConfig {
-  altitudeKm: number; // 300 - 800 km LEO
-  inclinationDeg: number; // 0 - 110 deg (97.4 SSO typical)
+  launchProfile: IndianLaunchProfileId;
+  altitudeKm: number; // 300 - 850 km LEO
+  inclinationDeg: number; // 0 - 110 deg (97.4-97.8 SSO typical)
   raanDeg: number; // Right Ascension of Ascending Node (0 - 360)
   initialAnomalyDeg: number; // Starting true anomaly (0 - 360)
 }
@@ -102,6 +147,7 @@ export interface MissionConfig {
   collectionFrequencyPerDay: number;
   orbit: OrbitConfig;
   power: PowerBudgetConfig;
+  adcs: ADCSConfig;
   comms: CommsConfig;
   targets: ObservationTarget[];
   groundStations: GroundStation[];
@@ -130,8 +176,18 @@ export interface OrbitMetrics {
   swathFootprintKm: number;
 }
 
+export interface PowerModeSummary {
+  mode: BusPowerMode;
+  totalLoadW: number;
+  energyPerOrbitWh: number;
+  netBalanceWh: number;
+  marginPct: number;
+  estimatedDoDPct: number;
+}
+
 export interface PowerAnalysisResult {
   avgSolarGenerationW: number;
+  gaasTheoreticalPeakW: number;
   avgTotalConsumptionW: number;
   peakConsumptionW: number;
   energyGeneratedPerOrbitWh: number;
@@ -143,6 +199,7 @@ export interface PowerAnalysisResult {
   depthOfDischargePct: number;
   status: 'Nominal' | 'Marginal' | 'Deficit';
   warnings: string[];
+  modeComparisons: PowerModeSummary[];
   subsystemBreakdown: Array<{
     name: string;
     avgPowerW: number;
@@ -163,12 +220,19 @@ export interface PowerAnalysisResult {
 export interface GroundPass {
   id: string;
   stationId: string;
+  stationCode: string;
   stationName: string;
   orbitNumber: number;
-  aosMinute: number; // Acquisition of Signal (minutes from epoch)
-  losMinute: number; // Loss of Signal
+  aosMinute: number;
+  losMinute: number;
   durationMinutes: number;
   maxElevationDeg: number;
+  azimuthAtMaxElDeg: number;
+  minSlantRangeKm: number;
+  maxDopplerKhz: number;
+  peakEbN0Db: number;
+  linkMarginDb: number;
+  linkStatus: 'Positive' | 'Marginal' | 'Negative';
   estimatedDownlinkMb: number;
 }
 
@@ -183,12 +247,28 @@ export interface ObservationWindow {
   estimatedDataMb: number;
 }
 
+export interface CCSDSPacketPreview {
+  version: number;
+  packetType: number;
+  secHeaderFlag: number;
+  apidHex: string;
+  apidDec: number;
+  sequenceFlags: string;
+  sequenceCount: number;
+  packetDataLength: number;
+  crc16Hex: string;
+  totalBytes: number;
+  hexDump: string;
+  payloadSummary: string;
+}
+
 export interface AIOptimizationRecommendation {
   id: string;
   category:
     | 'Power Budget'
+    | 'ADCS & LEOS Attitude'
+    | 'ISTRAC Link Budget'
     | 'Observation Schedule'
-    | 'Communication Windows'
     | 'Payload Operation'
     | 'Constraint Analysis';
   title: string;
@@ -205,13 +285,28 @@ export interface AIOptimizationRecommendation {
     altitudeKm?: number;
     inclinationDeg?: number;
     band?: AntennaBand;
+    transmitPowerW?: number;
+    magnetorquerEnabled?: boolean;
+    slewDutyCyclePct?: number;
+    busPowerMode?: BusPowerMode;
   };
+}
+
+export interface MDRSpecification {
+  reviewTitle: string;
+  readinessVerdict: 'Ready for MDR' | 'Conditional MDR' | 'Action Required';
+  executiveBrief: string;
+  keyActionItems: string[];
+  bengaluruPassAssessment: string;
+  adcsMomentumAssessment: string;
+  epsPowerAssessment: string;
 }
 
 export interface AIOptimizationResponse {
   summary: string;
   feasibilityRating: 'High' | 'Moderate' | 'At Risk';
   recommendations: AIOptimizationRecommendation[];
+  mdrSpec?: MDRSpecification;
   constraintMatrix: Array<{
     constraint: string;
     status: 'Pass' | 'Warning' | 'Fail';
@@ -236,6 +331,10 @@ export interface SimulationSnapshot {
   activeTargetName: string | null;
   commsActive: boolean;
   activeStationName: string | null;
+  activeStationElDeg: number;
+  activeStationAzDeg: number;
+  activeDopplerKhz: number;
+  activeLinkMarginDb: number | null;
   dataBufferMb: number;
   totalDownlinkedMb: number;
   totalCapturedMb: number;

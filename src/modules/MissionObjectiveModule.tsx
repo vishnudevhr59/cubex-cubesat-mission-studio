@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { Check, Plus, RotateCcw, Target } from 'lucide-react';
-import { FORM_FACTOR_SPECS } from '../engine/orbitalPhysics';
+import { FORM_FACTOR_SPECS, INDIAN_LAUNCH_PROFILES } from '../engine/orbitalPhysics';
 import { useMission } from '../store/missionStore';
 import type {
   CubeSatFormFactor,
+  IndianLaunchProfileId,
   MissionObjectiveType,
   PayloadType,
 } from '../types/mission';
@@ -100,6 +101,7 @@ export const MissionObjectiveModule: React.FC = () => {
     activeMission,
     updateMission,
     setFormFactor,
+    setLaunchProfile,
     createCustomMission,
     resetActiveMission,
   } = useMission();
@@ -240,9 +242,9 @@ export const MissionObjectiveModule: React.FC = () => {
             </div>
 
             <div>
-              <label className="block text-xs text-slate-400 mb-1.5">CubeSat Form Factor</label>
-              <div className="grid grid-cols-4 gap-1.5">
-                {(['1U', '2U', '3U', '6U'] as CubeSatFormFactor[]).map((ff) => (
+              <label className="block text-xs text-slate-400 mb-1.5">CubeSat / Small-Sat Bus</label>
+              <div className="grid grid-cols-5 gap-1.5">
+                {(['1U', '2U', '3U', '6U', '12U'] as CubeSatFormFactor[]).map((ff) => (
                   <button
                     key={ff}
                     type="button"
@@ -256,6 +258,33 @@ export const MissionObjectiveModule: React.FC = () => {
                     {ff}
                   </button>
                 ))}
+              </div>
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="block text-xs text-slate-400 mb-1.5">Indian Launch Vehicle Profile</label>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {(['pslv-sso', 'sslv-leo', 'poem-platform'] as IndianLaunchProfileId[]).map((pid) => {
+                  const prof = INDIAN_LAUNCH_PROFILES[pid];
+                  const active = activeMission.orbit.launchProfile === pid;
+                  return (
+                    <button
+                      key={pid}
+                      type="button"
+                      onClick={() => setLaunchProfile(pid)}
+                      className={`px-3 py-2 rounded-lg border text-left transition-colors ${
+                        active
+                          ? 'bg-blue-500/15 border-blue-500/50 text-white'
+                          : 'bg-[#060912] border-slate-700 text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      <div className="text-xs font-medium">{prof.name}</div>
+                      <div className="text-[11px] font-mono text-cyan-300 mt-0.5">
+                        {prof.altitudeKm} km · {prof.inclinationDeg}°
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>

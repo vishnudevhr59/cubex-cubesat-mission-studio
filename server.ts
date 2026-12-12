@@ -31,15 +31,15 @@ async function startServer() {
   app.get('/api/health', (_req, res) => {
     res.json({
       status: 'ok',
-      service: 'CubeX Mission Studio API',
+      service: 'CubeX Mission Studio — URSC / ISTRAC Engineering API',
       timestamp: new Date().toISOString(),
     });
   });
 
-  // Server-side scientific orbital & power computation endpoint (Python-ready JSON contract)
+  // Server-side scientific orbital computation endpoint (Python-ready JSON contract)
   app.post('/api/compute/orbit-summary', (req, res) => {
-    const altitudeKm = Number(req.body?.altitudeKm ?? 540);
-    const inclinationDeg = Number(req.body?.inclinationDeg ?? 97.5);
+    const altitudeKm = Number(req.body?.altitudeKm ?? 550);
+    const inclinationDeg = Number(req.body?.inclinationDeg ?? 97.6);
     if (!Number.isFinite(altitudeKm) || altitudeKm < 200 || altitudeKm > 2000) {
       return res.status(400).json({ error: 'altitudeKm must be between 200 and 2000 km.' });
     }
@@ -60,7 +60,7 @@ async function startServer() {
     });
   });
 
-  // Module 8: AI Mission Optimization powered by Gemini API (server-side only)
+  // URSC Mission Systems Engineer AI Copilot (server-side Gemini API)
   app.post('/api/ai/optimize', async (req, res) => {
     try {
       const { mission, computed, constraints } = req.body ?? {};
@@ -76,43 +76,70 @@ async function startServer() {
         });
       }
 
-      const prompt = `Analyze the following educational CubeSat mission architecture and provide concrete aerospace systems engineering optimization recommendations.
+      const prompt = `Act as a Senior ISRO URSC / ISTRAC Mission Systems Engineer conducting a Mission Design Review (MDR) trade-off audit for the following Small-Satellite / CubeSat configuration.
 
-Mission Configuration:
+Mission & Bus Configuration:
 ${JSON.stringify(mission, null, 2)}
 
-Computed Analytical Metrics:
+Computed Analytical Metrics (EPS, ADCS/LEOS, ISTRAC Bengaluru & Network Link Budgets):
 ${JSON.stringify(computed, null, 2)}
 
 Constraint Verification Matrix:
 ${JSON.stringify(constraints ?? [], null, 2)}
 
-Provide 4 to 5 focused recommendations covering:
-1. Power Budget optimization
-2. Observation Schedule recommendations
-3. Communication Windows & downlink throughput
-4. Payload Operation trade-offs
-5. Mission Constraint analysis
+Perform a rigorous engineering audit covering:
+1. Power-Positive Margin & Li-Ion Depth-of-Discharge (DoD) across GaAs triple-junction generation and Bus Power Modes (Nominal, Payload Imaging, Eclipse Safe Mode).
+2. ADCS & LEOS Star-Tracker / Sun-Sensor Attitude: explicitly evaluate Reaction Wheel saturation risk, disturbance torque, slew duty cycle, and Magnetorquer (MTQ) momentum dumping.
+3. ISTRAC Ground Segment & Bengaluru (BLR - ISTRAC HQ) Link Budget: explicitly check if Bengaluru passes show negative or marginal Eb/N0 link margins, Doppler shift handling, and S-Band vs. X-Band trade-offs.
+4. Payload duty-cycle, attitude slew, and observation scheduling adjustments.
+5. Produce a formal Mission Design Review (MDR) Specification summary (mdrSpec) ready for engineering export.
 
-Keep recommendations grounded strictly in the provided numbers, clearly acknowledge that values are educational simulation estimates, and include optional concrete numeric parameter adjustments in suggestedPatch when helpful (only include fields that should change, such as payloadDutyCyclePct, commsDutyCyclePct, solarPeakGenerationW, batteryCapacityWh, altitudeKm, inclinationDeg, or band ("UHF" | "S-Band" | "X-Band")).`;
+Include optional concrete numeric/enum parameter patches in suggestedPatch where actionable (allowed fields: label, payloadDutyCyclePct, commsDutyCyclePct, solarPeakGenerationW, batteryCapacityWh, altitudeKm, inclinationDeg, band ("UHF" | "S-Band" | "X-Band"), transmitPowerW, magnetorquerEnabled, slewDutyCyclePct, busPowerMode ("Nominal" | "Payload Imaging" | "Eclipse Safe Mode")). Clearly state that values are educational simulation estimates.`;
 
       const response = await ai.models.generateContent({
         model: 'gemini-4-hydrogen',
         contents: prompt,
         config: {
           systemInstruction:
-            'You are a senior CubeSat spacecraft systems engineer mentoring university aerospace students. Produce precise, quantitative, practical mission design trade-offs in strict JSON matching the requested schema.',
+            'You are a Senior ISRO URSC & ISTRAC Mission Systems Engineer advising on 3U/6U/12U Small-Satellite missions in PSLV-SSO, SSLV-LEO, and POEM orbits. Return precise, quantitative, engineering-grade recommendations and an MDR specification strictly matching the JSON schema.',
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
             properties: {
               summary: {
                 type: Type.STRING,
-                description: '2-3 sentence executive engineering assessment of the mission.',
+                description: '2-3 sentence executive URSC engineering assessment.',
               },
               feasibilityRating: {
                 type: Type.STRING,
                 description: 'One of: High, Moderate, or At Risk.',
+              },
+              mdrSpec: {
+                type: Type.OBJECT,
+                properties: {
+                  reviewTitle: { type: Type.STRING },
+                  readinessVerdict: {
+                    type: Type.STRING,
+                    description: 'One of: Ready for MDR, Conditional MDR, Action Required',
+                  },
+                  executiveBrief: { type: Type.STRING },
+                  epsPowerAssessment: { type: Type.STRING },
+                  adcsMomentumAssessment: { type: Type.STRING },
+                  bengaluruPassAssessment: { type: Type.STRING },
+                  keyActionItems: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                  },
+                },
+                required: [
+                  'reviewTitle',
+                  'readinessVerdict',
+                  'executiveBrief',
+                  'epsPowerAssessment',
+                  'adcsMomentumAssessment',
+                  'bengaluruPassAssessment',
+                  'keyActionItems',
+                ],
               },
               recommendations: {
                 type: Type.ARRAY,
@@ -123,7 +150,7 @@ Keep recommendations grounded strictly in the provided numbers, clearly acknowle
                     category: {
                       type: Type.STRING,
                       description:
-                        'One of: Power Budget, Observation Schedule, Communication Windows, Payload Operation, Constraint Analysis',
+                        'One of: Power Budget, ADCS & LEOS Attitude, ISTRAC Link Budget, Observation Schedule, Payload Operation, Constraint Analysis',
                     },
                     title: { type: Type.STRING },
                     severity: {
@@ -144,6 +171,10 @@ Keep recommendations grounded strictly in the provided numbers, clearly acknowle
                         altitudeKm: { type: Type.NUMBER },
                         inclinationDeg: { type: Type.NUMBER },
                         band: { type: Type.STRING },
+                        transmitPowerW: { type: Type.NUMBER },
+                        magnetorquerEnabled: { type: Type.BOOLEAN },
+                        slewDutyCyclePct: { type: Type.NUMBER },
+                        busPowerMode: { type: Type.STRING },
                       },
                     },
                   },
@@ -159,7 +190,7 @@ Keep recommendations grounded strictly in the provided numbers, clearly acknowle
                 },
               },
             },
-            required: ['summary', 'feasibilityRating', 'recommendations'],
+            required: ['summary', 'feasibilityRating', 'mdrSpec', 'recommendations'],
           },
         },
       });
@@ -173,6 +204,7 @@ Keep recommendations grounded strictly in the provided numbers, clearly acknowle
       return res.json({
         summary: parsed.summary,
         feasibilityRating: parsed.feasibilityRating,
+        mdrSpec: parsed.mdrSpec,
         recommendations: Array.isArray(parsed.recommendations) ? parsed.recommendations : [],
         constraintMatrix: Array.isArray(constraints) ? constraints : [],
         generatedAt: new Date().toISOString(),
@@ -180,7 +212,7 @@ Keep recommendations grounded strictly in the provided numbers, clearly acknowle
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unexpected AI optimization error.';
-      return res.status(502).json({ error: `Gemini AI optimization failed: ${message}` });
+      return res.status(502).json({ error: `Gemini URSC Advisor failed: ${message}` });
     }
   });
 
@@ -199,7 +231,7 @@ Keep recommendations grounded strictly in the provided numbers, clearly acknowle
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`CubeX Mission Studio running at http://localhost:${PORT}`);
+    console.log(`CubeX Mission Studio (URSC/ISTRAC) running at http://localhost:${PORT}`);
   });
 }
 

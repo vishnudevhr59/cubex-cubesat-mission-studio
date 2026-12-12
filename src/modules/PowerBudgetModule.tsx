@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertTriangle, BatteryCharging, Info, Zap } from 'lucide-react';
+import { AlertTriangle, BatteryCharging, Info, Sun, Zap } from 'lucide-react';
 import {
   Area,
   AreaChart,
@@ -14,10 +14,16 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { SOLAR_CONSTANT_W_M2 } from '../engine/orbitalPhysics';
 import { useMission } from '../store/missionStore';
-import type { PowerBudgetConfig } from '../types/mission';
+import type { BusPowerMode, PowerBudgetConfig } from '../types/mission';
 
 const BAR_COLORS = ['#3b82f6', '#8b5cf6', '#64748b', '#f59e0b', '#06b6d4'];
+const POWER_MODES: Array<{ mode: BusPowerMode; subtitle: string }> = [
+  { mode: 'Nominal', subtitle: 'Standard orbital operations, periodic imaging & ISTRAC passes' },
+  { mode: 'Payload Imaging', subtitle: 'High-duty optical/SAR capture + 3-axis nadir ADCS slews' },
+  { mode: 'Eclipse Safe Mode', subtitle: 'Payload shed OFF, survival heaters ON, UHF/S-Band RX beacon' },
+];
 
 export const PowerBudgetModule: React.FC = () => {
   const { activeMission, updateMission, orbitMetrics, powerAnalysis } = useMission();
@@ -30,23 +36,82 @@ export const PowerBudgetModule: React.FC = () => {
     }));
   };
 
+  const updateGaAsArray = (areaM2: number, effPct: number) => {
+    const computedPeak = Number((SOLAR_CONSTANT_W_M2 * areaM2 * (effPct / 100)).toFixed(1));
+    updateMission((prev) => ({
+      ...prev,
+      power: {
+        ...prev.power,
+        solarCellAreaM2: areaM2,
+        solarCellEfficiencyPct: effPct,
+        solarPeakGenerationW: computedPeak,
+      },
+    }));
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-display font-semibold text-white tracking-tight">
-            Electrical Power Budget Calculator
+            Electrical Power System (EPS) Analyzer
           </h1>
           <p className="text-sm text-slate-400 mt-1">
-            Estimate sunlit solar generation, orbit-average subsystem loads, energy balance, and 6-orbit battery Depth-of-Discharge (DoD).
+            Model GaAs triple-junction solar generation across sunlit vs. eclipse fractions, Li-Ion Depth-of-Discharge (DoD), and URSC bus power modes.
           </p>
         </div>
         <div className="text-xs font-mono text-slate-400">
-          Analytical Estimate · Not Flight-Tested Hardware Telemetry
+          Bus Mode: {p.busPowerMode} · Sunlit {orbitMetrics.sunlitMinutes.toFixed(1)}m / Eclipse {orbitMetrics.eclipseMinutes.toFixed(1)}m
         </div>
       </div>
 
-      {/* Warnings Banner when Power Budget is Insufficient or Marginal */}
+      {/* Bus Power Mode Switcher & 3-Mode Comparison Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        {POWER_MODES.map(({ mode, subtitle }) => {
+          const active = p.busPowerMode === mode;
+          const summary = powerAnalysis.modeComparisons.find((m) => m.mode === mode);
+          return (
+            <button
+              key={mode}
+              type="button"
+              onClick={() => setPower('busPowerMode', mode)}
+              className={`text-left p-4 rounded-xl border transition-colors ${
+                active
+                  ? 'bg-cyan-500/12 border-cyan-500/50'
+                  : 'bg-[#0c1220] border-slate-800 hover:border-slate-700'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-display font-semibold text-white">{mode}</span>
+                {summary && (
+                  <span
+                    className={`text-xs font-mono ${
+                      summary.marginPct >= 15
+                        ? 'text-emerald-400'
+                        : summary.marginPct >= 0
+                        ? 'text-amber-400'
+                        : 'text-rose-400'
+                    }`}
+                  >
+                    {summary.marginPct >= 0 ? '+' : ''}
+                    {summary.marginPct}% Margin
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-slate-400 mt-1">{subtitle}</p>
+              {summary && (
+                <div className="flex items-center justify-between text-[11px] font-mono text-slate-400 mt-3 pt-2 border-t border-slate-800/80">
+                  <span>Load: {summary.totalLoadW} W</span>
+                  <span>Net: {summary.netBalanceWh >= 0 ? '+' : ''}{summary.netBalanceWh} Wh</span>
+                  <span>Eclipse DoD: {summary.estimatedDoDPct}%</span>
+                </div>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Warnings Banner */}
       {powerAnalysis.warnings.length > 0 && (
         <div
           className={`rounded-xl border p-4 space-y-2 ${
@@ -58,7 +123,7 @@ export const PowerBudgetModule: React.FC = () => {
           <div className="flex items-center gap-2 text-sm font-semibold">
             <AlertTriangle className="w-4 h-4 shrink-0" />
             {powerAnalysis.status === 'Deficit'
-              ? 'Power Budget Deficit Warning'
+              ? 'EPS Power-Negative Deficit Warning'
               : 'Low Operational Margin Advisory'}
           </div>
           <ul className="space-y-1 text-xs pl-6 list-disc">
@@ -72,7 +137,7 @@ export const PowerBudgetModule: React.FC = () => {
       {/* Top KPI Summary Row */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
         <div className="bg-[#0c1220] border border-slate-800 rounded-xl p-4">
-          <div className="text-xs text-slate-400">Orbit-Avg Solar Gen</div>
+          <div className="text-xs text-slate-400">GaAs Orbit-Avg Gen</div>
           <div className="text-2xl font-mono font-semibold text-cyan-300 tabular-nums mt-1">
             {powerAnalysis.avgSolarGenerationW.toFixed(2)}
             <span className="text-xs text-slate-400 ml-1">W</span>
@@ -83,7 +148,7 @@ export const PowerBudgetModule: React.FC = () => {
         </div>
 
         <div className="bg-[#0c1220] border border-slate-800 rounded-xl p-4">
-          <div className="text-xs text-slate-400">Orbit-Avg Consumption</div>
+          <div className="text-xs text-slate-400">Active Mode Load</div>
           <div className="text-2xl font-mono font-semibold text-white tabular-nums mt-1">
             {powerAnalysis.avgTotalConsumptionW.toFixed(2)}
             <span className="text-xs text-slate-400 ml-1">W</span>
@@ -104,7 +169,9 @@ export const PowerBudgetModule: React.FC = () => {
             {powerAnalysis.energyBalancePerOrbitWh.toFixed(2)}
             <span className="text-xs text-slate-400 ml-1">Wh</span>
           </div>
-          <div className="text-[11px] font-mono text-slate-500 mt-1">Per {orbitMetrics.periodMinutes.toFixed(1)} min orbit</div>
+          <div className="text-[11px] font-mono text-slate-500 mt-1">
+            Per {orbitMetrics.periodMinutes.toFixed(1)} min orbit
+          </div>
         </div>
 
         <div className="bg-[#0c1220] border border-slate-800 rounded-xl p-4">
@@ -126,42 +193,73 @@ export const PowerBudgetModule: React.FC = () => {
         </div>
 
         <div className="bg-[#0c1220] border border-slate-800 rounded-xl p-4">
-          <div className="text-xs text-slate-400">Min Battery SoC (6 Orbits)</div>
+          <div className="text-xs text-slate-400">Li-Ion Max DoD / Min SoC</div>
           <div
             className={`text-2xl font-mono font-semibold tabular-nums mt-1 ${
               powerAnalysis.minOrbitSoCPct >= p.minSafeSoC ? 'text-blue-300' : 'text-rose-400'
             }`}
           >
-            {powerAnalysis.minOrbitSoCPct.toFixed(1)}
-            <span className="text-xs text-slate-400 ml-1">%</span>
+            {powerAnalysis.depthOfDischargePct.toFixed(1)}
+            <span className="text-xs text-slate-400 ml-1">% DoD</span>
           </div>
           <div className="text-[11px] font-mono text-slate-500 mt-1">
-            Safe Floor: {p.minSafeSoC}% · Max DoD {powerAnalysis.depthOfDischargePct.toFixed(1)}%
+            Min SoC {powerAnalysis.minOrbitSoCPct.toFixed(1)}% (Floor {p.minSafeSoC}%)
           </div>
         </div>
       </div>
 
       {/* Main Split: Parameter Sliders + Charts */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
-        {/* Left: Controls */}
         <div className="xl:col-span-5 bg-[#0c1220] border border-slate-800 rounded-xl p-5 space-y-5">
           <h2 className="text-base font-display font-semibold text-white flex items-center gap-2">
-            <Zap className="w-4 h-4 text-cyan-400" />
-            Solar, Battery & Subsystem Load Inputs
+            <Sun className="w-4 h-4 text-cyan-400" />
+            GaAs Triple-Junction Array & Li-Ion Battery
           </h2>
 
           <div className="space-y-3.5">
-            <div className="text-xs font-medium text-cyan-400">Generation & Storage</div>
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <div className="flex justify-between text-xs mb-1">
+                  <span className="text-slate-300">Active Array Area</span>
+                  <span className="font-mono tabular-nums text-cyan-300">{p.solarCellAreaM2.toFixed(3)} m²</span>
+                </div>
+                <input
+                  type="range"
+                  min={0.01}
+                  max={0.3}
+                  step={0.005}
+                  value={p.solarCellAreaM2}
+                  onChange={(e) => updateGaAsArray(Number(e.target.value), p.solarCellEfficiencyPct)}
+                  className="w-full"
+                />
+              </div>
+
+              <div>
+                <div className="flex justify-between text-xs mb-1">
+                  <span className="text-slate-300">GaAs TJ Efficiency</span>
+                  <span className="font-mono tabular-nums text-cyan-300">{p.solarCellEfficiencyPct.toFixed(1)}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={22}
+                  max={32}
+                  step={0.5}
+                  value={p.solarCellEfficiencyPct}
+                  onChange={(e) => updateGaAsArray(p.solarCellAreaM2, Number(e.target.value))}
+                  className="w-full"
+                />
+              </div>
+            </div>
 
             <div>
               <div className="flex justify-between text-xs mb-1">
-                <span className="text-slate-300">Peak Solar Panel Output</span>
+                <span className="text-slate-300">Peak Sunlit Solar Output (BOL)</span>
                 <span className="font-mono tabular-nums text-white">{p.solarPeakGenerationW.toFixed(1)} W</span>
               </div>
               <input
                 type="range"
                 min={2}
-                max={50}
+                max={120}
                 step={0.5}
                 value={p.solarPeakGenerationW}
                 onChange={(e) => setPower('solarPeakGenerationW', Number(e.target.value))}
@@ -171,7 +269,7 @@ export const PowerBudgetModule: React.FC = () => {
 
             <div>
               <div className="flex justify-between text-xs mb-1">
-                <span className="text-slate-300">Incidence & Thermal Efficiency Factor</span>
+                <span className="text-slate-300">Cosine Incidence & EOL Degradation Factor</span>
                 <span className="font-mono tabular-nums text-white">{Math.round(p.solarEfficiencyFactor * 100)}%</span>
               </div>
               <input
@@ -188,14 +286,14 @@ export const PowerBudgetModule: React.FC = () => {
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <div className="flex justify-between text-xs mb-1">
-                  <span className="text-slate-300">Battery Capacity</span>
+                  <span className="text-slate-300">Li-Ion Pack Capacity</span>
                   <span className="font-mono tabular-nums text-white">{p.batteryCapacityWh} Wh</span>
                 </div>
                 <input
                   type="range"
-                  min={10}
-                  max={140}
-                  step={2}
+                  min={12}
+                  max={240}
+                  step={4}
                   value={p.batteryCapacityWh}
                   onChange={(e) => setPower('batteryCapacityWh', Number(e.target.value))}
                   className="w-full"
@@ -221,7 +319,9 @@ export const PowerBudgetModule: React.FC = () => {
           </div>
 
           <div className="space-y-3.5 pt-4 border-t border-slate-800/80">
-            <div className="text-xs font-medium text-blue-400">Subsystem Power Consumption</div>
+            <div className="text-xs font-medium text-blue-400 flex items-center gap-1.5">
+              <Zap className="w-3.5 h-3.5" /> Subsystem Loads & Duty Cycles
+            </div>
 
             <div className="grid grid-cols-2 gap-4">
               <div>
@@ -232,7 +332,7 @@ export const PowerBudgetModule: React.FC = () => {
                 <input
                   type="range"
                   min={0.2}
-                  max={3.0}
+                  max={3.5}
                   step={0.05}
                   value={p.obcPowerW}
                   onChange={(e) => setPower('obcPowerW', Number(e.target.value))}
@@ -242,14 +342,14 @@ export const PowerBudgetModule: React.FC = () => {
 
               <div>
                 <div className="flex justify-between text-xs mb-1">
-                  <span className="text-slate-300">ADCS Power</span>
+                  <span className="text-slate-300">ADCS + LEOS</span>
                   <span className="font-mono tabular-nums text-white">{p.adcsPowerW.toFixed(2)} W</span>
                 </div>
                 <input
                   type="range"
-                  min={0.1}
-                  max={4.5}
-                  step={0.05}
+                  min={0.2}
+                  max={6.0}
+                  step={0.1}
                   value={p.adcsPowerW}
                   onChange={(e) => setPower('adcsPowerW', Number(e.target.value))}
                   className="w-full"
@@ -263,8 +363,8 @@ export const PowerBudgetModule: React.FC = () => {
                 </div>
                 <input
                   type="range"
-                  min={0.1}
-                  max={3.0}
+                  min={0.2}
+                  max={4.0}
                   step={0.05}
                   value={p.epsThermalPowerW}
                   onChange={(e) => setPower('epsThermalPowerW', Number(e.target.value))}
@@ -274,13 +374,13 @@ export const PowerBudgetModule: React.FC = () => {
 
               <div>
                 <div className="flex justify-between text-xs mb-1">
-                  <span className="text-slate-300">Comms TX Power</span>
+                  <span className="text-slate-300">RF TX Power</span>
                   <span className="font-mono tabular-nums text-white">{p.commsTxPowerW.toFixed(1)} W</span>
                 </div>
                 <input
                   type="range"
-                  min={0.8}
-                  max={12.0}
+                  min={1.0}
+                  max={16.0}
                   step={0.2}
                   value={p.commsTxPowerW}
                   onChange={(e) => setPower('commsTxPowerW', Number(e.target.value))}
@@ -296,7 +396,7 @@ export const PowerBudgetModule: React.FC = () => {
                 <input
                   type="range"
                   min={0.5}
-                  max={20.0}
+                  max={30.0}
                   step={0.5}
                   value={p.payloadActiveW}
                   onChange={(e) => setPower('payloadActiveW', Number(e.target.value))}
@@ -323,7 +423,7 @@ export const PowerBudgetModule: React.FC = () => {
 
             <div>
               <div className="flex justify-between text-xs mb-1">
-                <span className="text-slate-300">Comms Transmit Duty Cycle</span>
+                <span className="text-slate-300">ISTRAC Downlink Transmit Duty Cycle</span>
                 <span className="font-mono tabular-nums text-amber-300">{p.commsDutyCyclePct}%</span>
               </div>
               <input
@@ -338,40 +438,35 @@ export const PowerBudgetModule: React.FC = () => {
             </div>
           </div>
 
-          {/* Engineering Formulas Card */}
           <div className="pt-4 border-t border-slate-800/80 text-xs text-slate-400 space-y-1.5">
             <div className="flex items-center gap-1.5 text-slate-300 font-medium">
               <Info className="w-3.5 h-3.5 text-blue-400" />
-              Governing Power Equations & Assumptions
+              GaAs Triple-Junction EPS Equations
             </div>
             <div className="font-mono text-[11px] text-slate-300 bg-[#060912] p-2.5 rounded-lg border border-slate-800 space-y-1">
-              <div>P_total = P_OBC + P_ADCS + P_EPS + P_Comms(duty) + P_Payload(duty)</div>
-              <div>E_orbit = P_total × (T_orbit / 60) = {powerAnalysis.energyConsumedPerOrbitWh.toFixed(2)} Wh</div>
-              <div>E_gen = P_solar × η × (T_sunlit / 60) = {powerAnalysis.energyGeneratedPerOrbitWh.toFixed(2)} Wh</div>
+              <div>P_GaAs = 1361 W/m² × {p.solarCellAreaM2.toFixed(3)} m² × {p.solarCellEfficiencyPct}% = {powerAnalysis.gaasTheoreticalPeakW} W</div>
+              <div>E_gen = P_peak × η_inc × T_sunlit = {powerAnalysis.energyGeneratedPerOrbitWh.toFixed(2)} Wh / orbit</div>
+              <div>E_load ({p.busPowerMode}) = {powerAnalysis.energyConsumedPerOrbitWh.toFixed(2)} Wh / orbit</div>
             </div>
-            <p className="leading-relaxed">
-              Estimates assume 88% Li-Ion charge efficiency, cylindrical Earth shadow ({(orbitMetrics.eclipseFraction * 100).toFixed(1)}% eclipse), and beginning-of-life (BOL) cell ratings. Hardware qualification requires thermal-vacuum and solar-simulator testing.
-            </p>
           </div>
         </div>
 
         {/* Right: Dynamic Engineering Charts */}
         <div className="xl:col-span-7 flex flex-col gap-6">
-          {/* Chart 1: 6-Orbit Power Generation vs Consumption & Battery SoC */}
           <div className="bg-[#0c1220] border border-slate-800 rounded-xl p-5">
             <div className="flex items-center justify-between mb-4">
               <div>
                 <h3 className="text-base font-display font-semibold text-white flex items-center gap-2">
                   <BatteryCharging className="w-4 h-4 text-emerald-400" />
-                  6-Orbit Battery SoC & Power Profile
+                  6-Orbit Battery SoC, GaAs Harvest & Bus Load ({p.busPowerMode})
                 </h3>
                 <p className="text-xs text-slate-400">
-                  Tracks solar array harvest, payload/TX bursts, eclipse discharge, and safe SoC floor ({p.minSafeSoC}%)
+                  Simulated Li-Ion charge/discharge across sunlit and eclipse fractions with {p.minSafeSoC}% DoD floor
                 </p>
               </div>
             </div>
 
-            <div className="h-[260px] w-full">
+            <div className="h-[265px] w-full">
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={powerAnalysis.orbitTimeline} margin={{ top: 8, right: 12, left: -12, bottom: 0 }}>
                   <defs>
@@ -430,7 +525,7 @@ export const PowerBudgetModule: React.FC = () => {
                     yAxisId="watts"
                     type="monotone"
                     dataKey="generationW"
-                    name="Solar Gen (W)"
+                    name="GaAs Gen (W)"
                     stroke="#06b6d4"
                     fill="none"
                     strokeWidth={1.6}
@@ -439,7 +534,7 @@ export const PowerBudgetModule: React.FC = () => {
                     yAxisId="watts"
                     type="stepAfter"
                     dataKey="consumptionW"
-                    name="Load (W)"
+                    name="Bus Load (W)"
                     stroke="#f59e0b"
                     fill="none"
                     strokeWidth={1.6}
@@ -449,10 +544,9 @@ export const PowerBudgetModule: React.FC = () => {
             </div>
           </div>
 
-          {/* Chart 2: Subsystem Energy Breakdown */}
           <div className="bg-[#0c1220] border border-slate-800 rounded-xl p-5">
             <h3 className="text-base font-display font-semibold text-white mb-4">
-              Subsystem Orbit-Average Power & Energy Breakdown
+              Subsystem Power & Orbit Energy Allocation ({p.busPowerMode})
             </h3>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-center">
               <div className="h-[220px] w-full">
@@ -467,7 +561,7 @@ export const PowerBudgetModule: React.FC = () => {
                     <YAxis
                       type="category"
                       dataKey="name"
-                      width={118}
+                      width={126}
                       stroke="#64748b"
                       tick={{ fontSize: 11, fill: '#cbd5e1' }}
                     />

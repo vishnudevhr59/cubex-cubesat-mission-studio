@@ -13,8 +13,14 @@ export const CubeSatDesignerModule: React.FC = () => {
   const selectedSpec = CUBESAT_COMPONENTS.find((c) => c.id === selectedId) ?? CUBESAT_COMPONENTS[0];
   const ffSpec = FORM_FACTOR_SPECS[activeMission.formFactor];
 
-  // Scale subsystem dry mass estimate by form factor
-  const massScale: Record<CubeSatFormFactor, number> = { '1U': 0.45, '2U': 0.78, '3U': 1.0, '6U': 2.25 };
+  // Scale subsystem dry mass estimate by form factor (1U to 12U URSC Small-Sat Bus)
+  const massScale: Record<CubeSatFormFactor, number> = {
+    '1U': 0.42,
+    '2U': 0.78,
+    '3U': 1.05,
+    '6U': 2.45,
+    '12U': 4.9,
+  };
   const totalEstimatedMassKg = (
     CUBESAT_COMPONENTS.reduce((acc, c) => acc + c.massGrams, 0) *
     massScale[activeMission.formFactor]
@@ -25,10 +31,10 @@ export const CubeSatDesignerModule: React.FC = () => {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-display font-semibold text-white tracking-tight">
-            Interactive 3D CubeSat Designer
+            Interactive 3D CubeSat & Small-Sat Designer
           </h1>
           <p className="text-sm text-slate-400 mt-1">
-            Inspect internal spacecraft bus architecture across 1U–6U form factors with damped exploded assembly and component telemetry.
+            Inspect URSC-aligned bus architecture across 1U, 2U, 3U, 6U, and 12U configurations with damped exploded assembly and subsystem specs.
           </p>
         </div>
         <div className="flex items-center gap-4 text-xs font-mono text-slate-400">
