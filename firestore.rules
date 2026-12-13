@@ -1,0 +1,79 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    // Collection: missions
+    // Document ID: {missionId} (alphanumeric, hyphen, underscore)
+    // Fields:
+    //   - ownerId: string (required, immutable, matches request.auth.uid)
+    //   - missionId: string (required, matches path missionId, 1..128 chars)
+    //   - name: string (required, 1..120 chars)
+    //   - designation: string (required, 1..40 chars)
+    //   - formFactor: string (required, one of 1U/2U/3U/6U/12U)
+    //   - launchProfile: string (required, 1..32 chars)
+    //   - altitudeKm: number (required, 200..2000)
+    //   - inclinationDeg: number (required, 0..180)
+    //   - payloadJson: string (required, 2..32000 chars)
+    //   - createdAt: timestamp (required, immutable, == request.time on create)
+    //   - updatedAt: timestamp (required, == request.time)
+
+    // Default deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function isValidMission(data, missionId) {
+      return data.keys().hasOnly([
+        'ownerId',
+        'missionId',
+        'name',
+        'designation',
+        'formFactor',
+        'launchProfile',
+        'altitudeKm',
+        'inclinationDeg',
+        'payloadJson',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.ownerId is string && data.ownerId == request.auth.uid &&
+      data.missionId is string && data.missionId == missionId &&
+      data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+      data.designation is string && data.designation.size() >= 1 && data.designation.size() <= 40 &&
+      data.formFactor in ['1U', '2U', '3U', '6U', '12U'] &&
+      data.launchProfile is string && data.launchProfile.size() >= 1 && data.launchProfile.size() <= 32 &&
+      data.altitudeKm is number && data.altitudeKm >= 200 && data.altitudeKm <= 2000 &&
+      data.inclinationDeg is number && data.inclinationDeg >= 0 && data.inclinationDeg <= 180 &&
+      data.payloadJson is string && data.payloadJson.size() >= 2 && data.payloadJson.size() <= 32000 &&
+      data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    match /missions/{missionId} {
+      allow get: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isSignedIn() &&
+        isValidId(missionId) &&
+        isValidMission(request.resource.data, missionId) &&
+        request.resource.data.createdAt is timestamp &&
+        request.resource.data.createdAt == request.time;
+      allow update: if isSignedIn() &&
+        isValidId(missionId) &&
+        resource.data.ownerId == request.auth.uid &&
+        isValidMission(request.resource.data, missionId) &&
+        request.resource.data.ownerId == resource.data.ownerId &&
+        request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+    }
+  }
+}

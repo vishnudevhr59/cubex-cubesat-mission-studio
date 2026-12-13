@@ -20,6 +20,9 @@ export const EARTH_ROTATION_DEG_PER_MIN = 360 / 1436.068; // Sidereal day ~ 1436
 export const SPEED_OF_LIGHT_KM_S = 299792.458;
 export const SOLAR_CONSTANT_W_M2 = 1361.0;
 
+export const IDRSS_GEO_LON_DEG = 83.0; // IDRSS-1 GEO slot over Indian Ocean (83°E)
+export const IDRSS_GEO_ALT_KM = 35786.0;
+
 export const INDIAN_LAUNCH_PROFILES: Record<
   IndianLaunchProfileId,
   {
@@ -35,14 +38,58 @@ export const INDIAN_LAUNCH_PROFILES: Record<
 > = {
   'pslv-sso': {
     id: 'pslv-sso',
-    name: 'PSLV Sun-Synchronous Orbit (500 km, 97.4°)',
+    name: 'ISL 3U SSO Earth Observation (500 km, 97.4°)',
     vehicle: 'PSLV-XL / PSLV-CA (SDSC SHAR)',
     altitudeKm: 500,
     inclinationDeg: 97.4,
     raanDeg: 42,
     orbitType: '500 km SSO (10:30 LTAN)',
     description:
-      'Primary ISRO 3U/6U Earth observation trajectory providing consistent solar illumination angles and high-latitude Svalbard & BLR Peenya passes.',
+      'Primary ISRO 3U/6U Sun-Synchronous Earth observation baseline: 20 W GaAs panels, 40 Wh Li-Ion (DoD ≤ 20%), 10 m GSD VNIR camera, and 360 MB/day S-Band ISTRAC downlink.',
+  },
+  'spadex-c60': {
+    id: 'spadex-c60',
+    name: 'PSLV-C60 / SpaDeX Autonomous Docking (470 km)',
+    vehicle: 'PSLV-C60 · SDX-01 Chaser & SDX-02 Target',
+    altitudeKm: 470,
+    inclinationDeg: 55.0,
+    raanDeg: 64,
+    orbitType: '470 km, 55.0° Autonomous Docking',
+    description:
+      'Space Docking Experiment (SpaDeX) twin-spacecraft rendezvous demonstrating Bharatiya Docking System (BDS) closed-loop proximity approach and inter-satellite power transfer.',
+  },
+  'tds01-ep': {
+    id: 'tds01-ep',
+    name: 'PSLV-C63 / TDS-01 EP & QKD Demonstrator (520 km)',
+    vehicle: 'PSLV-C63 · Technology Demonstrator Satellite-01',
+    altitudeKm: 520,
+    inclinationDeg: 97.5,
+    raanDeg: 36,
+    orbitType: '520 km SSO · High-Thrust EP & QKD',
+    description:
+      'Indigenous 300 mN Hall-effect Electric Propulsion orbit-raising platform paired with free-space Quantum Key Distribution (QKD) optical/RF secure link verification.',
+  },
+  'bas-spadex': {
+    id: 'bas-spadex',
+    name: 'Bharatiya Antariksh Station (BAS-1, 400 km)',
+    vehicle: 'Bharatiya Antariksh Station (BAS-1) Co-Orbit',
+    altitudeKm: 400,
+    inclinationDeg: 51.6,
+    raanDeg: 74,
+    orbitType: '400 km, 51.6° BAS-1 Orbital Station',
+    description:
+      'Bharatiya Antariksh Station LEO co-orbit enabling visiting spacecraft rendezvous, autonomous docking corridors, and continuous IDRSS GEO data relay.',
+  },
+  'poem-platform': {
+    id: 'poem-platform',
+    name: 'POEM-4 Hosted Payload Platform (380 km)',
+    vehicle: 'PSLV Orbital Experimental Module-4 (PS4)',
+    altitudeKm: 380,
+    inclinationDeg: 55.0,
+    raanDeg: 68,
+    orbitType: '380 km Hosted Payload LEO',
+    description:
+      'Stabilized PS4 upper-stage orbital testbed providing shared solar power, 3-axis NGC attitude control, and ISTRAC S-Band telemetry for IN-SPACe & academic payloads.',
   },
   'sslv-leo': {
     id: 'sslv-leo',
@@ -55,28 +102,6 @@ export const INDIAN_LAUNCH_PROFILES: Record<
     description:
       'Rapid-turnaround Small Satellite Launch Vehicle orbit delivering frequent passes over Bengaluru (Peenya), Lucknow, Mauritius, and Brunei.',
   },
-  'poem-platform': {
-    id: 'poem-platform',
-    name: 'POEM Orbital Platform (PS4)',
-    vehicle: 'PSLV Orbital Experimental Module (POEM)',
-    altitudeKm: 380,
-    inclinationDeg: 55.0,
-    raanDeg: 68,
-    orbitType: '380 km Hosted Payload LEO',
-    description:
-      'Spent PS4 upper-stage stabilized orbital testbed with shared solar power, NGC attitude control, and ISTRAC S-Band telemetry support.',
-  },
-  'bas-spadex': {
-    id: 'bas-spadex',
-    name: 'BAS-1 Co-Orbit & SpaDeX Rendezvous',
-    vehicle: 'Bharatiya Antariksh Station (BAS-1) / SpaDeX BDS',
-    altitudeKm: 400,
-    inclinationDeg: 51.6,
-    raanDeg: 74,
-    orbitType: '400 km, 51.6° Co-Orbit & Docking',
-    description:
-      'Bharatiya Antariksh Station LEO co-orbit enabling SpaDeX Bharatiya Docking System (BDS) proximity rendezvous, relative navigation, and power transfer.',
-  },
   custom: {
     id: 'custom',
     name: 'Custom Orbital Elements',
@@ -88,6 +113,52 @@ export const INDIAN_LAUNCH_PROFILES: Record<
     description: 'Manual altitude, inclination, and ascending node specification.',
   },
 };
+
+export interface IdrssRelayStatus {
+  linked: boolean;
+  geoLonDeg: number;
+  centralAngleDeg: number;
+  slantRangeKm: number;
+  relayBand: 'S/Ka-Band Inter-Satellite';
+  throughputMbps: number;
+}
+
+/**
+ * Evaluates line-of-sight from a LEO CubeSat to India's IDRSS-1 GEO Data Relay Satellite (0°N, 83°E).
+ */
+export function computeIdrssRelayStatus(
+  satLat: number,
+  satLon: number,
+  altitudeKm: number
+): IdrssRelayStatus {
+  const toRad = Math.PI / 180;
+  const lat1 = 0;
+  const lat2 = satLat * toRad;
+  const dLon = (satLon - IDRSS_GEO_LON_DEG) * toRad;
+  const cosGamma = Math.max(-1, Math.min(1, Math.sin(lat1) * Math.sin(lat2) + Math.cos(lat1) * Math.cos(lat2) * Math.cos(dLon)));
+  const gammaRad = Math.acos(cosGamma);
+  const centralAngleDeg = (gammaRad * 180) / Math.PI;
+
+  const rLeo = EARTH_RADIUS_KM + altitudeKm;
+  const rGeo = EARTH_RADIUS_KM + IDRSS_GEO_ALT_KM;
+  // Maximum Earth-limb unobstructed central angle between LEO and GEO
+  const maxUnobstructedRad =
+    Math.acos(EARTH_RADIUS_KM / rLeo) + Math.acos(EARTH_RADIUS_KM / rGeo) - 0.04;
+  const linked = gammaRad <= maxUnobstructedRad;
+
+  const slantRangeKm = Math.sqrt(
+    rLeo * rLeo + rGeo * rGeo - 2 * rLeo * rGeo * cosGamma
+  );
+
+  return {
+    linked,
+    geoLonDeg: IDRSS_GEO_LON_DEG,
+    centralAngleDeg: Number(centralAngleDeg.toFixed(1)),
+    slantRangeKm: Math.round(slantRangeKm),
+    relayBand: 'S/Ka-Band Inter-Satellite',
+    throughputMbps: linked ? Number((4.8 - (centralAngleDeg / 95) * 1.4).toFixed(1)) : 0,
+  };
+}
 
 export const FORM_FACTOR_SPECS: Record<
   CubeSatFormFactor,

@@ -7,9 +7,11 @@ import type { IndianLaunchProfileId } from '../types/mission';
 
 const LAUNCH_PROFILE_ORDER: IndianLaunchProfileId[] = [
   'pslv-sso',
-  'sslv-leo',
-  'poem-platform',
+  'spadex-c60',
+  'tds01-ep',
   'bas-spadex',
+  'poem-platform',
+  'sslv-leo',
 ];
 
 export const OrbitalVisualizationModule: React.FC = () => {
@@ -30,6 +32,12 @@ export const OrbitalVisualizationModule: React.FC = () => {
     instantLoadW: 0,
     solarWingAngleDeg: 0,
     spadexRangeM: null,
+    idrssLinked: true,
+    idrssThroughputMbps: 4.2,
+    busTempC: 18.4,
+    heaterActive: false,
+    batterySoCPct: 91.5,
+    batteryDoDPct: 8.5,
   });
 
   const setOrbitField = (field: 'altitudeKm' | 'inclinationDeg' | 'raanDeg', value: number) => {

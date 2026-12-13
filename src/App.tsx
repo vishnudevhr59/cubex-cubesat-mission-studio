@@ -1,15 +1,19 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   BatteryCharging,
   BookOpen,
   Box,
   Camera,
+  Cloud,
   Compass,
   Cpu,
   FileText,
   HeartPulse,
   LayoutDashboard,
+  LogIn,
+  LogOut,
   Menu,
   Orbit,
   Radio,
@@ -21,6 +25,7 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { CinematicSplashScreen } from './components/CinematicSplashScreen';
+import { IsroResourcesDrawer } from './components/IsroResourcesDrawer';
 import { ADCSLeosModule } from './modules/ADCSLeosModule';
 import { AIOptimizationModule } from './modules/AIOptimizationModule';
 import { AvionicsDigitalTwinModule } from './modules/AvionicsDigitalTwinModule';
@@ -108,14 +113,32 @@ function MissionStudioShell() {
     selectMission,
     triggerSaveNow,
     lastSavedToast,
+    user,
+    cloudSyncing,
+    cloudMissionIds,
+    signInWithGoogle,
+    signOutUser,
+    saveActiveMissionToCloud,
   } = useMission();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showSplash, setShowSplash] = useState(true);
+  const [resourcesDrawerOpen, setResourcesDrawerOpen] = useState(false);
+  const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
+
+  useEffect(() => {
+    const onQuota = () => setMapsQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', onQuota);
+    return () => window.removeEventListener('gmp-quota-exceeded', onQuota);
+  }, []);
 
   const renderModule = () => {
     switch (activeModule) {
       case 'overview':
-        return <MissionOverviewModule />;
+        return (
+          <MissionOverviewModule
+            onOpenResourcesDrawer={() => setResourcesDrawerOpen(true)}
+          />
+        );
       case 'designer3d':
         return <CubeSatDesignerModule />;
       case 'avionics-twin':
@@ -145,7 +168,11 @@ function MissionStudioShell() {
       case 'knowledge':
         return <KnowledgeCenterModule />;
       default:
-        return <MissionOverviewModule />;
+        return (
+          <MissionOverviewModule
+            onOpenResourcesDrawer={() => setResourcesDrawerOpen(true)}
+          />
+        );
     }
   };
 
@@ -153,10 +180,31 @@ function MissionStudioShell() {
     return <CinematicSplashScreen onComplete={() => setShowSplash(false)} />;
   }
 
+  const isSyncedToCloud = cloudMissionIds.includes(activeMission.id);
+
   return (
     <div className="min-h-screen bg-[#060912] text-slate-100 flex flex-col">
+      {/* Tier 2 Google Maps Demo-Project Quota Banner */}
+      {mapsQuotaExceeded && (
+        <div className="sticky top-0 z-50 bg-amber-950/95 border-b border-amber-500/50 px-4 py-2 flex items-center justify-between gap-3 text-xs text-amber-100">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" />
+            <span>
+              Google Maps demo-project daily quota was reached. The 3D Earth Globe and 2D Mercator Ground-Track views continue operating locally without interruption.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setMapsQuotaExceeded(false)}
+            className="px-2.5 py-1 rounded bg-amber-500/20 border border-amber-400/50 text-amber-100 hover:bg-amber-500/30 whitespace-nowrap"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {/* Clean 3-Zone Top Bar */}
-      <header className="sticky top-0 z-30 h-14 bg-[#070b15]/95 border-b border-slate-800/90 px-4 lg:px-6 flex items-center justify-between gap-8">
+      <header className="sticky top-0 z-30 h-14 bg-[#070b15]/95 border-b border-slate-800/90 px-4 lg:px-6 flex items-center justify-between gap-6">
         {/* Zone 1: Brand Wordmark (Click to replay cinematic splash screen) */}
         <div className="flex items-center gap-3 shrink-0">
           <button
@@ -178,7 +226,7 @@ function MissionStudioShell() {
         </div>
 
         {/* Zone 2: 5 Single-Line Navigation Links */}
-        <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-400">
+        <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-400">
           {TOP_NAV_LINKS.map((link) => {
             const active = activeModule === link.id;
             return (
@@ -198,15 +246,24 @@ function MissionStudioShell() {
           })}
         </nav>
 
-        {/* Zone 3: Single Primary Action */}
-        <div className="flex items-center shrink-0">
+        {/* Zone 3: Resources Drawer & Save Action */}
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setResourcesDrawerOpen(true)}
+            className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-amber-200 bg-amber-500/15 border border-amber-500/40 hover:bg-amber-500/25 rounded-lg transition-colors whitespace-nowrap shrink-0"
+          >
+            <BookOpen className="w-3.5 h-3.5 text-amber-300" />
+            ISRO Resources
+          </button>
           <button
             type="button"
             onClick={triggerSaveNow}
-            className="flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-500 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            disabled={cloudSyncing}
+            className="flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-500 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0"
           >
             <Save className="w-3.5 h-3.5" />
-            Save Mission
+            {cloudSyncing ? 'Syncing...' : user ? 'Save & Sync' : 'Save Mission'}
           </button>
         </div>
       </header>
@@ -270,8 +327,51 @@ function MissionStudioShell() {
             ))}
           </nav>
 
-          <div className="pt-3 border-t border-slate-800/80 text-[11px] text-slate-500 leading-relaxed">
-            Educational CubeSat simulator. Calculations use simplified LEO models and local browser storage.
+          {/* Cloud Mission Sync Card (Firebase Auth + Firestore) */}
+          <div className="pt-3 border-t border-slate-800/80 space-y-2.5">
+            {user ? (
+              <div className="p-2.5 rounded-lg bg-[#0c1426] border border-slate-800 space-y-2">
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="inline-flex items-center gap-1.5 text-emerald-300 font-mono font-semibold truncate">
+                    <Cloud className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{user.displayName || user.email}</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void signOutUser()}
+                    title="Sign out"
+                    className="p-1 text-slate-400 hover:text-rose-300 transition-colors"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void saveActiveMissionToCloud()}
+                  disabled={cloudSyncing}
+                  className="w-full py-1.5 px-2.5 rounded-md bg-cyan-500/15 border border-cyan-500/40 text-[11px] font-mono text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-50 transition-colors"
+                >
+                  {cloudSyncing
+                    ? 'Syncing Profile...'
+                    : isSyncedToCloud
+                    ? 'Update Cloud Profile'
+                    : 'Sync Mission to Cloud'}
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void signInWithGoogle()}
+                className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-lg bg-[#0c1426] border border-slate-700/90 hover:border-cyan-500/50 text-xs font-medium text-slate-200 hover:text-white transition-colors"
+              >
+                <LogIn className="w-3.5 h-3.5 text-cyan-400" />
+                Sign In for Cloud Sync
+              </button>
+            )}
+
+            <p className="text-[11px] text-slate-500 leading-relaxed">
+              ISRO URSC / ISTRAC small-satellite engineering workbench with local &amp; cloud mission profiles.
+            </p>
           </div>
         </aside>
 
@@ -320,6 +420,17 @@ function MissionStudioShell() {
                   })}
                 </div>
               ))}
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setResourcesDrawerOpen(true);
+                }}
+                className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-lg bg-amber-500/15 border border-amber-500/40 text-xs font-medium text-amber-200"
+              >
+                <BookOpen className="w-4 h-4" />
+                ISRO / IN-SPACe Resources
+              </button>
             </aside>
             <button
               type="button"
@@ -347,6 +458,12 @@ function MissionStudioShell() {
           </div>
         </main>
       </div>
+
+      {/* ISRO URSC / ISTRAC / IN-SPACe Slide-Over Resources Drawer */}
+      <IsroResourcesDrawer
+        open={resourcesDrawerOpen}
+        onClose={() => setResourcesDrawerOpen(false)}
+      />
 
       {/* Save Toast Feedback */}
       {lastSavedToast && (

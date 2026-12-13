@@ -1,0 +1,86 @@
+{
+  "entities": {
+    "MissionRecord": {
+      "title": "MissionRecord",
+      "description": "User-saved CubeSat mission profile persisted in Firestore for cross-session sync.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the mission owner",
+          "maxLength": 128
+        },
+        "missionId": {
+          "type": "string",
+          "description": "Client mission identifier",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name of the satellite mission",
+          "maxLength": 120
+        },
+        "designation": {
+          "type": "string",
+          "description": "URSC / ISTRAC spacecraft designation code",
+          "maxLength": 40
+        },
+        "formFactor": {
+          "type": "string",
+          "description": "CubeSat bus size (1U, 2U, 3U, 6U, 12U)",
+          "maxLength": 8
+        },
+        "launchProfile": {
+          "type": "string",
+          "description": "Indian orbital launch profile identifier",
+          "maxLength": 32
+        },
+        "altitudeKm": {
+          "type": "number",
+          "description": "Orbital altitude in km"
+        },
+        "inclinationDeg": {
+          "type": "number",
+          "description": "Orbital inclination in degrees"
+        },
+        "payloadJson": {
+          "type": "string",
+          "description": "Serialized MissionConfig JSON payload",
+          "maxLength": 32000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when first saved"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest update"
+        }
+      },
+      "required": [
+        "ownerId",
+        "missionId",
+        "name",
+        "designation",
+        "formFactor",
+        "launchProfile",
+        "altitudeKm",
+        "inclinationDeg",
+        "payloadJson",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/missions/{missionId}": {
+      "schema": {
+        "$ref": "#/entities/MissionRecord"
+      },
+      "description": "Owner-scoped saved CubeSat mission configurations."
+    }
+  }
+}

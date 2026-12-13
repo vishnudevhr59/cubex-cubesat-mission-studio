@@ -5,7 +5,9 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { ChevronDown, ChevronUp, Pause, Play } from 'lucide-react';
 import {
   EARTH_RADIUS_KM,
+  IDRSS_GEO_LON_DEG,
   computeElevationAngleDeg,
+  computeIdrssRelayStatus,
   computeInstantDopplerKhz,
   computeLinkBudgetDb,
   computeOrbitMetrics,
@@ -14,6 +16,7 @@ import {
 import type { MissionConfig } from '../../types/mission';
 
 export type OrbitalCameraMode = 'overview' | 'bus-closeup' | 'istrac-horizon';
+export type SimSpeedPreset = 0 | 1 | 10 | 60;
 
 export interface OrbitalLiveTelemetry {
   elapsedMinutes: number;
@@ -31,14 +34,20 @@ export interface OrbitalLiveTelemetry {
   instantLoadW: number;
   solarWingAngleDeg: number;
   spadexRangeM: number | null;
+  idrssLinked: boolean;
+  idrssThroughputMbps: number;
+  busTempC: number;
+  heaterActive: boolean;
+  batterySoCPct: number;
+  batteryDoDPct: number;
 }
 
 interface OrbitalViewport3DProps {
   mission: MissionConfig;
   externalElapsedMinutes?: number;
   jumpToMinute?: { minute: number; nonce: number } | null;
-  speedPreset?: 1 | 10 | 60;
-  onSpeedPresetChange?: (speed: 1 | 10 | 60) => void;
+  speedPreset?: SimSpeedPreset;
+  onSpeedPresetChange?: (speed: SimSpeedPreset) => void;
   onTelemetryTick?: (data: OrbitalLiveTelemetry) => void;
   minHeightClass?: string;
 }
@@ -295,7 +304,7 @@ interface StationVisualEntry {
   coneMesh: THREE.Mesh;
 }
 
-const SPEED_PRESETS: Array<1 | 10 | 60> = [1, 10, 60];
+const SPEED_PRESETS: Array<SimSpeedPreset> = [1, 10, 60];
 const CAMERA_MODES: Array<{ id: OrbitalCameraMode; label: string }> = [
   { id: 'overview', label: 'Orbital Overview' },
   { id: 'bus-closeup', label: 'Bus Close-Up' },
@@ -313,16 +322,18 @@ export const OrbitalViewport3D: React.FC<OrbitalViewport3DProps> = ({
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [playing, setPlaying] = useState(true);
-  const [internalSpeed, setInternalSpeed] = useState<1 | 10 | 60>(10);
+  const [internalSpeed, setInternalSpeed] = useState<SimSpeedPreset>(10);
   const [cameraMode, setCameraMode] = useState<OrbitalCameraMode>('overview');
   const [showSwathRibbon, setShowSwathRibbon] = useState(true);
   const [showVectors, setShowVectors] = useState(true);
   const [showCones, setShowCones] = useState(true);
   const [dockCollapsed, setDockCollapsed] = useState(false);
 
-  const activeSpeed = speedPreset ?? internalSpeed;
-  const handleSpeedSelect = (spd: 1 | 10 | 60) => {
+  const activeSpeed = speedPreset ?? (playing ? internalSpeed : 0);
+  const isEffectivePlaying = activeSpeed > 0;
+  const handleSpeedSelect = (spd: SimSpeedPreset) => {
     setInternalSpeed(spd);
+    setPlaying(spd > 0);
     onSpeedPresetChange?.(spd);
   };
 
@@ -567,6 +578,47 @@ export const OrbitalViewport3D: React.FC<OrbitalViewport3DProps> = ({
     const lidarBeam = new THREE.Line(lidarGeo, lidarMat);
     lidarBeam.visible = false;
     earthGroup.add(lidarBeam);
+
+    // TDS-01 Hall-Effect Electric Propulsion Ion Plume Cone (attached to satModelGroup)
+    const epPlumeGeo = new THREE.ConeGeometry(0.055, 0.34, 14, 1, true);
+    epPlumeGeo.rotateX(Math.PI / 2);
+    epPlumeGeo.translate(0, 0, -0.24);
+    const epPlumeMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.58,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const epPlumeMesh = new THREE.Mesh(epPlumeGeo, epPlumeMat);
+    epPlumeMesh.visible = false;
+    satModelGroup.add(epPlumeMesh);
+
+    // IDRSS-1 GEO Data Relay Satellite Node (visualized at elevated relay shell over 0°N, 83°E)
+    const idrssPos = latLonToVec3(0, IDRSS_GEO_LON_DEG, EARTH_R * 2.25, new THREE.Vector3());
+    const idrssNode = new THREE.Group();
+    const idrssCoreGeo = new THREE.OctahedronGeometry(0.11, 0);
+    const idrssCoreMat = new THREE.MeshStandardMaterial({
+      color: 0xc084fc,
+      emissive: 0x7e22ce,
+      emissiveIntensity: 0.65,
+      metalness: 0.6,
+      roughness: 0.25,
+    });
+    const idrssRingGeo = new THREE.TorusGeometry(0.18, 0.012, 8, 24);
+    const idrssRingMat = new THREE.MeshBasicMaterial({ color: 0xd8b4fe, transparent: true, opacity: 0.7 });
+    idrssNode.add(new THREE.Mesh(idrssCoreGeo, idrssCoreMat), new THREE.Mesh(idrssRingGeo, idrssRingMat));
+    idrssNode.position.copy(idrssPos);
+    const idrssLabel = createStationSprite('IDRSS-1', false);
+    idrssLabel.sprite.position.set(0, 0.28, 0);
+    idrssNode.add(idrssLabel.sprite);
+    earthGroup.add(idrssNode);
+
+    const idrssLinkGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), idrssPos.clone()]);
+    const idrssLinkMat = new THREE.LineBasicMaterial({ color: 0xc084fc, transparent: true, opacity: 0.72 });
+    const idrssLinkLine = new THREE.Line(idrssLinkGeo, idrssLinkMat);
+    idrssLinkLine.visible = false;
+    earthGroup.add(idrssLinkLine);
 
     // Sun-Vector (Gold) & Nadir-Pointing (Cyan) Gimbal Arrows anchored to Sat position
     const vectorsGroup = new THREE.Group();
@@ -871,7 +923,7 @@ export const OrbitalViewport3D: React.FC<OrbitalViewport3DProps> = ({
       const s = stateRef.current;
       if (typeof s.externalElapsedMinutes === 'number') {
         simMinutes = s.externalElapsedMinutes;
-      } else if (s.playing) {
+      } else if (s.activeSpeed > 0) {
         simMinutes = (simMinutes + dt * (s.activeSpeed * 0.16)) % 1440;
       }
 
@@ -902,14 +954,38 @@ export const OrbitalViewport3D: React.FC<OrbitalViewport3DProps> = ({
       sunArrow.group.quaternion.setFromUnitVectors(_upAxis, sunDirection);
       nadirArrow.group.quaternion.setFromUnitVectors(_upAxis, _nadirDir);
 
-      // BAS-1 / SpaDeX Bharatiya Docking System Proximity Rendezvous Visual
-      const isSpadex = s.mission.orbit.launchProfile === 'bas-spadex';
+      // TDS-01 Hall-Effect Electric Propulsion Ion Plume visibility
+      const isTdsEp = s.mission.orbit.launchProfile === 'tds01-ep' && (s.mission.specialOps?.tdsEpActive ?? true);
+      epPlumeMesh.visible = isTdsEp;
+      if (isTdsEp) {
+        epPlumeMat.opacity = 0.48 + 0.2 * Math.sin(now * 0.012);
+      }
+
+      // IDRSS-1 GEO Data Relay visibility & link beam
+      const idrssStatus = computeIdrssRelayStatus(sub.lat, sub.lon, s.mission.orbit.altitudeKm);
+      const idrssEnabled = s.mission.specialOps?.idrssRelayEnabled ?? true;
+      idrssNode.rotation.y += dt * 0.45;
+      if (idrssEnabled && idrssStatus.linked) {
+        const idAttr = idrssLinkLine.geometry.getAttribute('position') as THREE.BufferAttribute;
+        idAttr.setXYZ(0, _satVec.x, _satVec.y, _satVec.z);
+        idAttr.setXYZ(1, idrssPos.x, idrssPos.y, idrssPos.z);
+        idAttr.needsUpdate = true;
+        idrssLinkLine.visible = true;
+      } else {
+        idrssLinkLine.visible = false;
+      }
+
+      // PSLV-C60 SpaDeX / BAS-1 Bharatiya Docking System Proximity Rendezvous Visual
+      const isSpadex =
+        s.mission.orbit.launchProfile === 'spadex-c60' ||
+        s.mission.orbit.launchProfile === 'bas-spadex';
       let spadexRangeM: number | null = null;
       if (isSpadex) {
         _satForward.subVectors(_satNextVec, _satVec).normalize();
-        const proxOsc = 0.5 + 0.5 * Math.sin(now * 0.0008); // 0..1 approach cycle
-        spadexRangeM = Number((3.2 + proxOsc * 11.8).toFixed(1));
-        const visualSep = 0.32 + proxOsc * 0.22;
+        const closingScale = Math.max(0.4, (s.mission.specialOps?.spadexClosingRateMs ?? 0.15) * 6);
+        const proxOsc = 0.5 + 0.5 * Math.sin(now * 0.00055 * closingScale);
+        spadexRangeM = Number((3.0 + proxOsc * 12.0).toFixed(1));
+        const visualSep = 0.3 + proxOsc * 0.22;
         _spadexPos.copy(_satVec).addScaledVector(_satForward, visualSep);
         spadexGroup.position.copy(_spadexPos);
         spadexGroup.lookAt(_satVec);
@@ -919,6 +995,7 @@ export const OrbitalViewport3D: React.FC<OrbitalViewport3DProps> = ({
         lidarAttr.setXYZ(0, _satVec.x, _satVec.y, _satVec.z);
         lidarAttr.setXYZ(1, _spadexPos.x, _spadexPos.y, _spadexPos.z);
         lidarAttr.needsUpdate = true;
+        lidarMat.color.setHex(s.mission.specialOps?.spadexPowerTransferOn ? 0xfbbf24 : 0x34d399);
         lidarBeam.visible = true;
       } else {
         spadexGroup.visible = false;
@@ -1082,6 +1159,30 @@ export const OrbitalViewport3D: React.FC<OrbitalViewport3DProps> = ({
           ).toFixed(1)
         );
 
+        // Coupled orbital thermal & Li-Ion SoC/DoD instantaneous phase estimation
+        const orbitFrac = (sub.phaseDeg % 360) / 360;
+        const mMetrics = computeOrbitMetrics(s.mission);
+        const eclipseHalf = mMetrics.eclipseFraction / 2;
+        const eclipseProgress = sub.isSunlit
+          ? 0
+          : Math.max(0, Math.min(1, (orbitFrac - (0.5 - eclipseHalf)) / Math.max(0.05, mMetrics.eclipseFraction)));
+
+        const baseBusTempC = sub.isSunlit
+          ? 16.5 + 14.5 * Math.sin(Math.PI * ((orbitFrac + 0.5) % 1))
+          : 15.0 - eclipseProgress * 13.8;
+        const heaterActive = baseBusTempC < 5.0;
+        const busTempC = Number((heaterActive ? Math.max(4.6, baseBusTempC + 2.6) : baseBusTempC).toFixed(1));
+        const heaterDrawW = heaterActive ? 1.8 : 0;
+        const epExtraLoadW = isTdsEp ? 4.2 : 0;
+        const totalInstantLoadW = Number((instantLoadW + heaterDrawW + epExtraLoadW).toFixed(1));
+
+        const eclipseDrainWh = totalInstantLoadW * ((mMetrics.eclipseMinutes * eclipseProgress) / 60);
+        const rawDoDPct = (eclipseDrainWh / Math.max(10, p.batteryCapacityWh)) * 100;
+        const batterySoCPct = Number(
+          Math.max(20, Math.min(99, p.initialBatterySoC - rawDoDPct + (sub.isSunlit ? 2.4 : 0))).toFixed(1)
+        );
+        const batteryDoDPct = Number(Math.max(0, 100 - batterySoCPct).toFixed(1));
+
         s.onTelemetryTick({
           elapsedMinutes: simMinutes,
           lat: sub.lat,
@@ -1095,9 +1196,15 @@ export const OrbitalViewport3D: React.FC<OrbitalViewport3DProps> = ({
           ebN0Db,
           linkMarginDb,
           instantSolarW,
-          instantLoadW,
+          instantLoadW: totalInstantLoadW,
           solarWingAngleDeg: Number(((wingPivotL.rotation.x * 180) / Math.PI).toFixed(1)),
           spadexRangeM,
+          idrssLinked: idrssEnabled && idrssStatus.linked,
+          idrssThroughputMbps: idrssEnabled ? idrssStatus.throughputMbps : 0,
+          busTempC,
+          heaterActive,
+          batterySoCPct,
+          batteryDoDPct,
         });
       }
 
@@ -1160,6 +1267,16 @@ export const OrbitalViewport3D: React.FC<OrbitalViewport3DProps> = ({
       satLensMat.dispose();
       swathGeo.dispose();
       swathMat.dispose();
+      epPlumeGeo.dispose();
+      epPlumeMat.dispose();
+      idrssCoreGeo.dispose();
+      idrssCoreMat.dispose();
+      idrssRingGeo.dispose();
+      idrssRingMat.dispose();
+      idrssLabel.texture.dispose();
+      idrssLabel.material.dispose();
+      idrssLinkGeo.dispose();
+      idrssLinkMat.dispose();
       renderer.dispose();
       if (renderer.domElement.parentElement === container) {
         container.removeChild(renderer.domElement);
@@ -1249,11 +1366,15 @@ export const OrbitalViewport3D: React.FC<OrbitalViewport3DProps> = ({
               <>
                 <button
                   type="button"
-                  onClick={() => setPlaying((p) => !p)}
-                  className="flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-lg bg-cyan-500/20 border border-cyan-500/45 text-cyan-200 hover:bg-cyan-500/30 transition-colors whitespace-nowrap"
+                  onClick={() => handleSpeedSelect(isEffectivePlaying ? 0 : internalSpeed || 10)}
+                  className={`flex items-center gap-1 px-2.5 py-1 text-xs font-mono font-medium rounded-lg border transition-colors whitespace-nowrap ${
+                    isEffectivePlaying
+                      ? 'bg-cyan-500/20 border-cyan-500/45 text-cyan-200 hover:bg-cyan-500/30'
+                      : 'bg-amber-500/20 border-amber-400/55 text-amber-200 hover:bg-amber-500/30'
+                  }`}
                 >
-                  {playing ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                  {playing ? 'Pause' : 'Play'}
+                  {isEffectivePlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                  {isEffectivePlaying ? 'PAUSE' : 'RESUME'}
                 </button>
 
                 <div className="flex items-center gap-1 p-0.5 bg-[#060a14] border border-slate-800 rounded-lg">

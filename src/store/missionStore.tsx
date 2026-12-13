@@ -1,5 +1,22 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import {
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+  type User,
+} from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  query,
+  serverTimestamp,
+  setDoc,
+  where,
+} from 'firebase/firestore';
+import {
   ANTENNA_BAND_SPECS,
   FORM_FACTOR_SPECS,
   INDIAN_LAUNCH_PROFILES,
@@ -9,6 +26,13 @@ import {
   computeOrbitMetrics,
   computePowerAnalysis,
 } from '../engine/orbitalPhysics';
+import {
+  OperationType,
+  auth,
+  db,
+  googleProvider,
+  handleFirestoreError,
+} from '../lib/firebase';
 import type {
   ADCSAnalysisResult,
   AntennaBand,
@@ -21,10 +45,19 @@ import type {
   ObservationWindow,
   OrbitMetrics,
   PowerAnalysisResult,
+  SpecialOpsConfig,
 } from '../types/mission';
 
-const STORAGE_KEY_MISSIONS = 'cubex_mission_studio_ursc_missions_v2';
-const STORAGE_KEY_ACTIVE = 'cubex_mission_studio_ursc_active_id_v2';
+const STORAGE_KEY_MISSIONS = 'cubex_mission_studio_ursc_missions_v3';
+const STORAGE_KEY_ACTIVE = 'cubex_mission_studio_ursc_active_id_v3';
+
+export const DEFAULT_SPECIAL_OPS: SpecialOpsConfig = {
+  idrssRelayEnabled: true,
+  spadexPowerTransferOn: true,
+  spadexClosingRateMs: 0.15,
+  tdsEpActive: true,
+  tdsQkdActive: true,
+};
 
 export const DEFAULT_ISTRAC_STATIONS: GroundStation[] = [
   {
@@ -91,12 +124,461 @@ export const DEFAULT_ISTRAC_STATIONS: GroundStation[] = [
 
 export const PRESET_MISSIONS: MissionConfig[] = [
   {
+    id: 'preset-isl-3u-sso',
+    name: 'ISL 3U SSO Earth Observation',
+    designation: 'URSC-3U-EO26',
+    objective: 'Earth Observation',
+    objectiveSummary:
+      'PSLV 500 km Sun-Synchronous 3U CubeSat baseline: 20 W GaAs solar panels, 40 Wh Li-Ion battery (DoD ≤ 20%), 10 m GSD VNIR camera, and 360 MB/day S-Band ISTRAC downlink.',
+    observationTargetSummary: 'Bengaluru Peenya, Western Ghats, Indo-Gangetic agricultural corridor, and Sundarbans delta',
+    payloadType: 'Multispectral Optical Imager',
+    formFactor: '3U',
+    durationMonths: 24,
+    dataRequirementMbPerDay: 360,
+    collectionFrequencyPerDay: 6,
+    orbit: {
+      launchProfile: 'pslv-sso',
+      altitudeKm: 500,
+      inclinationDeg: 97.4,
+      raanDeg: 42,
+      initialAnomalyDeg: 18,
+    },
+    power: {
+      busPowerMode: 'Nominal',
+      solarCellAreaM2: 0.056,
+      solarCellEfficiencyPct: 29.8,
+      solarPeakGenerationW: 20.0,
+      solarEfficiencyFactor: 0.85,
+      batteryCapacityWh: 40,
+      initialBatterySoC: 92,
+      minSafeSoC: 80, // Enforces Li-Ion DoD <= 20%
+      obcPowerW: 0.65,
+      adcsPowerW: 1.15,
+      epsThermalPowerW: 0.55,
+      commsRxPowerW: 0.3,
+      commsTxPowerW: 4.2,
+      payloadStandbyW: 0.25,
+      payloadActiveW: 5.2,
+      payloadDutyCyclePct: 14,
+      commsDutyCyclePct: 11,
+    },
+    adcs: {
+      starTrackerModel: 'LEOS Nano Star Tracker (NST)',
+      sunSensorModel: 'LEOS Digital Fine Sun Sensor (DFSS)',
+      pointingAccuracyArcsec: 24,
+      jitterArcsecPerSec: 2.1,
+      reactionWheelMaxNms: 0.018,
+      initialMomentumNms: 0.004,
+      disturbanceTorqueMicroNm: 1.2,
+      slewDutyCyclePct: 18,
+      magnetorquerEnabled: true,
+      magnetorquerDipoleAm2: 0.45,
+      ccsdsApidHex: '0x024',
+    },
+    comms: {
+      band: 'S-Band',
+      ...ANTENNA_BAND_SPECS['S-Band'],
+      downlinkRateKbps: 2048,
+      transmitPowerW: 4.2,
+      satAntennaGainDbi: 6.5,
+    },
+    targets: [
+      {
+        id: 't-blr-ghats',
+        name: 'Bengaluru & Western Ghats',
+        region: 'Southern India',
+        lat: 13.03,
+        lon: 77.51,
+        priority: 'High',
+        swathKm: 165,
+        windowMinutesPerDay: 12,
+        enabled: true,
+      },
+      {
+        id: 't-gangetic',
+        name: 'Indo-Gangetic Basin',
+        region: 'Northern India',
+        lat: 26.85,
+        lon: 80.94,
+        priority: 'High',
+        swathKm: 180,
+        windowMinutesPerDay: 14,
+        enabled: true,
+      },
+      {
+        id: 't-sundarbans',
+        name: 'Sundarbans Coastal Delta',
+        region: 'Bay of Bengal',
+        lat: 21.95,
+        lon: 89.18,
+        priority: 'Medium',
+        swathKm: 150,
+        windowMinutesPerDay: 10,
+        enabled: true,
+      },
+    ],
+    groundStations: DEFAULT_ISTRAC_STATIONS.map((s) => ({ ...s })),
+    specialOps: { ...DEFAULT_SPECIAL_OPS },
+    updatedAt: new Date().toISOString(),
+  },
+  {
+    id: 'preset-spadex-c60',
+    name: 'PSLV-C60 / SpaDeX Autonomous Docking',
+    designation: 'ISRO-SDX01-02',
+    objective: 'Scientific Data Collection',
+    objectiveSummary:
+      'Twin-spacecraft Space Docking Experiment (SDX-01 Chaser & SDX-02 Target) at 470 km, 55.0° demonstrating Bharatiya Docking System (BDS) closed-loop rendezvous and inter-satellite power transfer.',
+    observationTargetSummary: 'SDX-01/SDX-02 proximity rendezvous corridor, ISTRAC Peenya, Lucknow, Mauritius, and Brunei',
+    payloadType: 'Wide-Swath RGB Disaster Camera',
+    formFactor: '6U',
+    durationMonths: 24,
+    dataRequirementMbPerDay: 420,
+    collectionFrequencyPerDay: 8,
+    orbit: {
+      launchProfile: 'spadex-c60',
+      altitudeKm: 470,
+      inclinationDeg: 55.0,
+      raanDeg: 64,
+      initialAnomalyDeg: 24,
+    },
+    power: {
+      busPowerMode: 'Nominal',
+      solarCellAreaM2: 0.105,
+      solarCellEfficiencyPct: 29.5,
+      solarPeakGenerationW: 38.0,
+      solarEfficiencyFactor: 0.84,
+      batteryCapacityWh: 104,
+      initialBatterySoC: 90,
+      minSafeSoC: 78,
+      obcPowerW: 1.2,
+      adcsPowerW: 2.6,
+      epsThermalPowerW: 1.0,
+      commsRxPowerW: 0.45,
+      commsTxPowerW: 4.5,
+      payloadStandbyW: 0.45,
+      payloadActiveW: 7.5,
+      payloadDutyCyclePct: 16,
+      commsDutyCyclePct: 14,
+    },
+    adcs: {
+      starTrackerModel: 'LEOS Micro Star Sensor + Proximity Lidar',
+      sunSensorModel: 'LEOS Digital Fine Sun Sensor (DFSS)',
+      pointingAccuracyArcsec: 12,
+      jitterArcsecPerSec: 1.1,
+      reactionWheelMaxNms: 0.05,
+      initialMomentumNms: 0.009,
+      disturbanceTorqueMicroNm: 1.8,
+      slewDutyCyclePct: 24,
+      magnetorquerEnabled: true,
+      magnetorquerDipoleAm2: 0.9,
+      ccsdsApidHex: '0x040',
+    },
+    comms: {
+      band: 'S-Band',
+      ...ANTENNA_BAND_SPECS['S-Band'],
+      downlinkRateKbps: 2048,
+    },
+    targets: [
+      {
+        id: 't-shar-sdx',
+        name: 'SDSC SHAR Launch Corridor',
+        region: 'India',
+        lat: 13.72,
+        lon: 80.23,
+        priority: 'High',
+        swathKm: 180,
+        windowMinutesPerDay: 14,
+        enabled: true,
+      },
+      {
+        id: 't-peenya-sdx',
+        name: 'ISTRAC Peenya Docking Ops',
+        region: 'India',
+        lat: 13.03,
+        lon: 77.51,
+        priority: 'High',
+        swathKm: 180,
+        windowMinutesPerDay: 14,
+        enabled: true,
+      },
+    ],
+    groundStations: DEFAULT_ISTRAC_STATIONS.map((s) => ({ ...s })),
+    specialOps: {
+      idrssRelayEnabled: true,
+      spadexPowerTransferOn: true,
+      spadexClosingRateMs: 0.18,
+      tdsEpActive: false,
+      tdsQkdActive: false,
+    },
+    updatedAt: new Date().toISOString(),
+  },
+  {
+    id: 'preset-tds01-ep',
+    name: 'PSLV-C63 / TDS-01 EP & QKD Demo',
+    designation: 'URSC-TDS01-26',
+    objective: 'Scientific Data Collection',
+    objectiveSummary:
+      'Technology Demonstrator Satellite-01 at 520 km, 97.5° SSO showcasing indigenous 300 mN Hall-effect Electric Propulsion orbit-raising and free-space Quantum Key Distribution (QKD) optical/RF secure links.',
+    observationTargetSummary: 'SAC Ahmedabad Optical QKD Terminal, ISTRAC Bengaluru, and Polar Svalbard passes',
+    payloadType: 'Langmuir Plasma & Magnetometer Suite',
+    formFactor: '12U',
+    durationMonths: 36,
+    dataRequirementMbPerDay: 1450,
+    collectionFrequencyPerDay: 10,
+    orbit: {
+      launchProfile: 'tds01-ep',
+      altitudeKm: 520,
+      inclinationDeg: 97.5,
+      raanDeg: 36,
+      initialAnomalyDeg: 40,
+    },
+    power: {
+      busPowerMode: 'Nominal',
+      solarCellAreaM2: 0.21,
+      solarCellEfficiencyPct: 30.2,
+      solarPeakGenerationW: 76.0,
+      solarEfficiencyFactor: 0.84,
+      batteryCapacityWh: 196,
+      initialBatterySoC: 92,
+      minSafeSoC: 76,
+      obcPowerW: 1.6,
+      adcsPowerW: 3.1,
+      epsThermalPowerW: 1.7,
+      commsRxPowerW: 0.65,
+      commsTxPowerW: 8.8,
+      payloadStandbyW: 1.1,
+      payloadActiveW: 16.5,
+      payloadDutyCyclePct: 20,
+      commsDutyCyclePct: 12,
+    },
+    adcs: {
+      starTrackerModel: 'LEOS Dual-Head Micro Star Sensor (MSS-2)',
+      sunSensorModel: 'LEOS Redundant Fine Sun Sensor (DFSS)',
+      pointingAccuracyArcsec: 9,
+      jitterArcsecPerSec: 0.9,
+      reactionWheelMaxNms: 0.12,
+      initialMomentumNms: 0.02,
+      disturbanceTorqueMicroNm: 2.6,
+      slewDutyCyclePct: 20,
+      magnetorquerEnabled: true,
+      magnetorquerDipoleAm2: 1.8,
+      ccsdsApidHex: '0x07F',
+    },
+    comms: {
+      band: 'X-Band',
+      ...ANTENNA_BAND_SPECS['X-Band'],
+    },
+    targets: [
+      {
+        id: 't-sac-qkd',
+        name: 'SAC Ahmedabad QKD Optical Ground Station',
+        region: 'Gujarat, India',
+        lat: 23.02,
+        lon: 72.52,
+        priority: 'High',
+        swathKm: 210,
+        windowMinutesPerDay: 14,
+        enabled: true,
+      },
+      {
+        id: 't-blr-qkd',
+        name: 'ISTRAC Bengaluru Peenya HQ',
+        region: 'Karnataka, India',
+        lat: 13.03,
+        lon: 77.51,
+        priority: 'High',
+        swathKm: 200,
+        windowMinutesPerDay: 14,
+        enabled: true,
+      },
+    ],
+    groundStations: DEFAULT_ISTRAC_STATIONS.map((s) => ({ ...s })),
+    specialOps: {
+      idrssRelayEnabled: true,
+      spadexPowerTransferOn: false,
+      spadexClosingRateMs: 0.1,
+      tdsEpActive: true,
+      tdsQkdActive: true,
+    },
+    updatedAt: new Date().toISOString(),
+  },
+  {
+    id: 'preset-bas1-spadex-6u',
+    name: 'Bharatiya Antariksh Station (BAS-1)',
+    designation: 'ISRO-BAS1-LEO',
+    objective: 'Scientific Data Collection',
+    objectiveSummary:
+      'Bharatiya Antariksh Station (BAS-1) 400 km, 51.6° LEO co-orbit spacecraft supporting visiting crew/cargo rendezvous, Bharatiya Docking System (BDS), and IDRSS GEO relay telemetry.',
+    observationTargetSummary: 'BAS-1 co-orbital rendezvous corridor, SDSC SHAR ascent track, and Peenya ISTRAC ground passes',
+    payloadType: 'Wide-Swath RGB Disaster Camera',
+    formFactor: '6U',
+    durationMonths: 36,
+    dataRequirementMbPerDay: 480,
+    collectionFrequencyPerDay: 8,
+    orbit: {
+      launchProfile: 'bas-spadex',
+      altitudeKm: 400,
+      inclinationDeg: 51.6,
+      raanDeg: 74,
+      initialAnomalyDeg: 18,
+    },
+    power: {
+      busPowerMode: 'Nominal',
+      solarCellAreaM2: 0.105,
+      solarCellEfficiencyPct: 29.5,
+      solarPeakGenerationW: 38.0,
+      solarEfficiencyFactor: 0.84,
+      batteryCapacityWh: 104,
+      initialBatterySoC: 90,
+      minSafeSoC: 78,
+      obcPowerW: 1.2,
+      adcsPowerW: 2.6,
+      epsThermalPowerW: 1.1,
+      commsRxPowerW: 0.45,
+      commsTxPowerW: 4.5,
+      payloadStandbyW: 0.5,
+      payloadActiveW: 8.2,
+      payloadDutyCyclePct: 16,
+      commsDutyCyclePct: 14,
+    },
+    adcs: {
+      starTrackerModel: 'LEOS Micro Star Sensor (MSS) + Rendezvous Lidar',
+      sunSensorModel: 'LEOS Digital Fine Sun Sensor (DFSS)',
+      pointingAccuracyArcsec: 14,
+      jitterArcsecPerSec: 1.2,
+      reactionWheelMaxNms: 0.05,
+      initialMomentumNms: 0.01,
+      disturbanceTorqueMicroNm: 2.2,
+      slewDutyCyclePct: 22,
+      magnetorquerEnabled: true,
+      magnetorquerDipoleAm2: 0.9,
+      ccsdsApidHex: '0x024',
+    },
+    comms: {
+      band: 'S-Band',
+      ...ANTENNA_BAND_SPECS['S-Band'],
+      downlinkRateKbps: 2048,
+    },
+    targets: [
+      {
+        id: 't-shar',
+        name: 'SDSC SHAR Sriharikota',
+        region: 'India',
+        lat: 13.72,
+        lon: 80.23,
+        priority: 'High',
+        swathKm: 180,
+        windowMinutesPerDay: 14,
+        enabled: true,
+      },
+      {
+        id: 't-blr-peenya',
+        name: 'ISTRAC Peenya Corridor',
+        region: 'India',
+        lat: 13.03,
+        lon: 77.51,
+        priority: 'High',
+        swathKm: 180,
+        windowMinutesPerDay: 14,
+        enabled: true,
+      },
+    ],
+    groundStations: DEFAULT_ISTRAC_STATIONS.map((s) => ({ ...s })),
+    specialOps: { ...DEFAULT_SPECIAL_OPS },
+    updatedAt: new Date().toISOString(),
+  },
+  {
+    id: 'preset-poem4-hosted',
+    name: 'POEM-4 Hosted Payload Platform',
+    designation: 'PSLV-POEM4-PS4',
+    objective: 'Environmental Monitoring',
+    objectiveSummary:
+      'Stabilized PSLV PS4 upper-stage orbital testbed (380 km, 55.0°) hosting IN-SPACe startup & university experiments with shared solar power, NGC attitude control, and S-Band ISTRAC downlink.',
+    observationTargetSummary: 'Indian Ocean atmospheric tracks, SHAR, Bengaluru Peenya, and Lucknow ground stations',
+    payloadType: 'GNSS Radio Occultation Receiver',
+    formFactor: '6U',
+    durationMonths: 6,
+    dataRequirementMbPerDay: 280,
+    collectionFrequencyPerDay: 6,
+    orbit: {
+      launchProfile: 'poem-platform',
+      altitudeKm: 380,
+      inclinationDeg: 55.0,
+      raanDeg: 68,
+      initialAnomalyDeg: 32,
+    },
+    power: {
+      busPowerMode: 'Nominal',
+      solarCellAreaM2: 0.11,
+      solarCellEfficiencyPct: 29.5,
+      solarPeakGenerationW: 36.0,
+      solarEfficiencyFactor: 0.82,
+      batteryCapacityWh: 96,
+      initialBatterySoC: 90,
+      minSafeSoC: 76,
+      obcPowerW: 1.0,
+      adcsPowerW: 1.9,
+      epsThermalPowerW: 0.9,
+      commsRxPowerW: 0.4,
+      commsTxPowerW: 4.5,
+      payloadStandbyW: 0.4,
+      payloadActiveW: 6.4,
+      payloadDutyCyclePct: 18,
+      commsDutyCyclePct: 12,
+    },
+    adcs: {
+      starTrackerModel: 'LEOS Micro Star Sensor (PS4 NGC)',
+      sunSensorModel: 'LEOS Digital Fine Sun Sensor (DFSS)',
+      pointingAccuracyArcsec: 28,
+      jitterArcsecPerSec: 2.5,
+      reactionWheelMaxNms: 0.05,
+      initialMomentumNms: 0.008,
+      disturbanceTorqueMicroNm: 2.4,
+      slewDutyCyclePct: 18,
+      magnetorquerEnabled: true,
+      magnetorquerDipoleAm2: 0.85,
+      ccsdsApidHex: '0x010',
+    },
+    comms: {
+      band: 'S-Band',
+      ...ANTENNA_BAND_SPECS['S-Band'],
+      downlinkRateKbps: 1024,
+    },
+    targets: [
+      {
+        id: 't-poem-blr',
+        name: 'Bengaluru Peenya Telemetry Zone',
+        region: 'India',
+        lat: 13.03,
+        lon: 77.51,
+        priority: 'High',
+        swathKm: 200,
+        windowMinutesPerDay: 14,
+        enabled: true,
+      },
+      {
+        id: 't-poem-lko',
+        name: 'Lucknow Atmospheric Calibration Site',
+        region: 'India',
+        lat: 26.91,
+        lon: 80.95,
+        priority: 'Medium',
+        swathKm: 200,
+        windowMinutesPerDay: 12,
+        enabled: true,
+      },
+    ],
+    groundStations: DEFAULT_ISTRAC_STATIONS.map((s) => ({ ...s })),
+    specialOps: { ...DEFAULT_SPECIAL_OPS },
+    updatedAt: new Date().toISOString(),
+  },
+  {
     id: 'preset-ursc-earthwatch-6u',
     name: 'URSC-6U BharatWatch SSO',
     designation: 'URSC-6U-EO01',
     objective: 'Earth Observation',
     objectiveSummary:
-      'PSLV Sun-Synchronous 6U multispectral imaging spacecraft with LEOS Micro Star Sensor and ISTRAC S/X-Band telemetry & payload downlink.',
+      'PSLV Sun-Synchronous 6U multispectral imaging spacecraft with LEOS Micro Star Sensor and ISTRAC X-Band payload downlink.',
     observationTargetSummary: 'Indian subcontinent coastal zones, Western Ghats, Indo-Gangetic basin, and Bay of Bengal',
     payloadType: 'Multispectral Optical Imager',
     formFactor: '6U',
@@ -115,10 +597,10 @@ export const PRESET_MISSIONS: MissionConfig[] = [
       solarCellAreaM2: 0.105,
       solarCellEfficiencyPct: 29.5,
       solarPeakGenerationW: 38.0,
-      solarEfficiencyFactor: 0.8,
+      solarEfficiencyFactor: 0.84,
       batteryCapacityWh: 104,
-      initialBatterySoC: 88,
-      minSafeSoC: 30,
+      initialBatterySoC: 90,
+      minSafeSoC: 76,
       obcPowerW: 1.1,
       adcsPowerW: 2.2,
       epsThermalPowerW: 1.15,
@@ -126,7 +608,7 @@ export const PRESET_MISSIONS: MissionConfig[] = [
       commsTxPowerW: 8.5,
       payloadStandbyW: 0.55,
       payloadActiveW: 11.5,
-      payloadDutyCyclePct: 20,
+      payloadDutyCyclePct: 18,
       commsDutyCyclePct: 12,
     },
     adcs: {
@@ -169,295 +651,9 @@ export const PRESET_MISSIONS: MissionConfig[] = [
         windowMinutesPerDay: 12,
         enabled: true,
       },
-      {
-        id: 't-sundarbans',
-        name: 'Sundarbans Coastal Delta',
-        region: 'Bay of Bengal',
-        lat: 21.95,
-        lon: 89.18,
-        priority: 'High',
-        swathKm: 160,
-        windowMinutesPerDay: 11,
-        enabled: true,
-      },
-      {
-        id: 't-himalaya',
-        name: 'Himalayan Cryosphere',
-        region: 'Northern India',
-        lat: 32.24,
-        lon: 77.18,
-        priority: 'Medium',
-        swathKm: 190,
-        windowMinutesPerDay: 10,
-        enabled: true,
-      },
     ],
     groundStations: DEFAULT_ISTRAC_STATIONS.map((s) => ({ ...s })),
-    updatedAt: new Date().toISOString(),
-  },
-  {
-    id: 'preset-sslv-3u-disaster',
-    name: 'SSLV-3U CycloneWatch LEO',
-    designation: 'URSC-3U-DM04',
-    objective: 'Disaster Observation Support',
-    objectiveSummary:
-      'Rapid-deployment 3U CubeSat launched on SSLV into 450 km circular LEO for cyclone & flood imaging with S-Band ISTRAC downlinks.',
-    observationTargetSummary: 'Indian Ocean cyclone basins, coastal Andhra, Odisha, and Mauritius corridors',
-    payloadType: 'Wide-Swath RGB Disaster Camera',
-    formFactor: '3U',
-    durationMonths: 18,
-    dataRequirementMbPerDay: 380,
-    collectionFrequencyPerDay: 7,
-    orbit: {
-      launchProfile: 'sslv-leo',
-      altitudeKm: 450,
-      inclinationDeg: 37.2,
-      raanDeg: 95,
-      initialAnomalyDeg: 45,
-    },
-    power: {
-      busPowerMode: 'Nominal',
-      solarCellAreaM2: 0.052,
-      solarCellEfficiencyPct: 29.5,
-      solarPeakGenerationW: 18.5,
-      solarEfficiencyFactor: 0.78,
-      batteryCapacityWh: 52,
-      initialBatterySoC: 84,
-      minSafeSoC: 30,
-      obcPowerW: 0.75,
-      adcsPowerW: 1.4,
-      epsThermalPowerW: 0.7,
-      commsRxPowerW: 0.35,
-      commsTxPowerW: 4.5,
-      payloadStandbyW: 0.3,
-      payloadActiveW: 5.8,
-      payloadDutyCyclePct: 18,
-      commsDutyCyclePct: 14,
-    },
-    adcs: {
-      starTrackerModel: 'LEOS Nano Star Tracker (NST)',
-      sunSensorModel: 'LEOS Digital Fine Sun Sensor (DFSS)',
-      pointingAccuracyArcsec: 32,
-      jitterArcsecPerSec: 3.2,
-      reactionWheelMaxNms: 0.018,
-      initialMomentumNms: 0.006,
-      disturbanceTorqueMicroNm: 1.4,
-      slewDutyCyclePct: 28,
-      magnetorquerEnabled: true,
-      magnetorquerDipoleAm2: 0.4,
-      ccsdsApidHex: '0x024',
-    },
-    comms: {
-      band: 'S-Band',
-      ...ANTENNA_BAND_SPECS['S-Band'],
-    },
-    targets: [
-      {
-        id: 't-bay-bengal',
-        name: 'Bay of Bengal Cyclone Basin',
-        region: 'Indian Ocean',
-        lat: 16.5,
-        lon: 86.2,
-        priority: 'High',
-        swathKm: 240,
-        windowMinutesPerDay: 18,
-        enabled: true,
-      },
-      {
-        id: 't-arabian-sea',
-        name: 'Arabian Sea Coastal Shelf',
-        region: 'Western India',
-        lat: 19.07,
-        lon: 72.87,
-        priority: 'High',
-        swathKm: 220,
-        windowMinutesPerDay: 15,
-        enabled: true,
-      },
-    ],
-    groundStations: DEFAULT_ISTRAC_STATIONS.map((s) => ({
-      ...s,
-      enabled: s.code !== 'SVL', // Mid-inclination SSLV uses BLR, LKO, MAU, BRU
-    })),
-    updatedAt: new Date().toISOString(),
-  },
-  {
-    id: 'preset-ursc-12u-hyperspec',
-    name: 'URSC-12U AgriHyper MicroSat',
-    designation: 'URSC-12U-AG12',
-    objective: 'Agricultural Monitoring',
-    objectiveSummary:
-      'High-capability 12U microsatellite bus in PSLV 580 km SSO carrying a hyperspectral spectrometer, precision LEOS star trackers, and X-Band downlink.',
-    observationTargetSummary: 'National crop belts, river catchment irrigation zones, and soil moisture transects',
-    payloadType: 'Hyperspectral Vegetation Spectrometer',
-    formFactor: '12U',
-    durationMonths: 48,
-    dataRequirementMbPerDay: 2800,
-    collectionFrequencyPerDay: 12,
-    orbit: {
-      launchProfile: 'pslv-sso',
-      altitudeKm: 580,
-      inclinationDeg: 97.7,
-      raanDeg: 28,
-      initialAnomalyDeg: 110,
-    },
-    power: {
-      busPowerMode: 'Payload Imaging',
-      solarCellAreaM2: 0.205,
-      solarCellEfficiencyPct: 30.0,
-      solarPeakGenerationW: 74.0,
-      solarEfficiencyFactor: 0.82,
-      batteryCapacityWh: 196,
-      initialBatterySoC: 90,
-      minSafeSoC: 30,
-      obcPowerW: 1.8,
-      adcsPowerW: 3.4,
-      epsThermalPowerW: 1.9,
-      commsRxPowerW: 0.7,
-      commsTxPowerW: 9.5,
-      payloadStandbyW: 1.2,
-      payloadActiveW: 18.5,
-      payloadDutyCyclePct: 24,
-      commsDutyCyclePct: 12,
-    },
-    adcs: {
-      starTrackerModel: 'LEOS Dual-Head Micro Star Sensor (MSS-2)',
-      sunSensorModel: 'LEOS Redundant Fine Sun Sensor (DFSS)',
-      pointingAccuracyArcsec: 11,
-      jitterArcsecPerSec: 1.1,
-      reactionWheelMaxNms: 0.12,
-      initialMomentumNms: 0.025,
-      disturbanceTorqueMicroNm: 3.2,
-      slewDutyCyclePct: 25,
-      magnetorquerEnabled: true,
-      magnetorquerDipoleAm2: 1.8,
-      ccsdsApidHex: '0x040',
-    },
-    comms: {
-      band: 'X-Band',
-      ...ANTENNA_BAND_SPECS['X-Band'],
-      transmitPowerW: 9.5,
-      satAntennaGainDbi: 12.5,
-    },
-    targets: [
-      {
-        id: 't-punjab',
-        name: 'Punjab-Haryana Grain Belt',
-        region: 'India',
-        lat: 30.73,
-        lon: 76.78,
-        priority: 'High',
-        swathKm: 240,
-        windowMinutesPerDay: 16,
-        enabled: true,
-      },
-      {
-        id: 't-deccan',
-        name: 'Deccan Plateau Agro Zone',
-        region: 'India',
-        lat: 17.38,
-        lon: 78.48,
-        priority: 'High',
-        swathKm: 240,
-        windowMinutesPerDay: 15,
-        enabled: true,
-      },
-      {
-        id: 't-cauvery',
-        name: 'Cauvery River Delta',
-        region: 'Southern India',
-        lat: 10.79,
-        lon: 79.13,
-        priority: 'Medium',
-        swathKm: 180,
-        windowMinutesPerDay: 12,
-        enabled: true,
-      },
-    ],
-    groundStations: DEFAULT_ISTRAC_STATIONS.map((s) => ({ ...s })),
-    updatedAt: new Date().toISOString(),
-  },
-  {
-    id: 'preset-bas1-spadex-6u',
-    name: 'BAS-1 / SpaDeX BDS Rendezvous',
-    designation: 'URSC-6U-SDX01',
-    objective: 'Scientific Data Collection',
-    objectiveSummary:
-      'Bharatiya Antariksh Station (BAS-1) 400 km, 51.6° LEO co-orbit spacecraft demonstrating SpaDeX Bharatiya Docking System (BDS) proximity navigation, lidar alignment, and power transfer.',
-    observationTargetSummary: 'BAS-1 co-orbital rendezvous corridor, SDSC SHAR ascent track, and Peenya ISTRAC ground passes',
-    payloadType: 'Wide-Swath RGB Disaster Camera',
-    formFactor: '6U',
-    durationMonths: 24,
-    dataRequirementMbPerDay: 480,
-    collectionFrequencyPerDay: 8,
-    orbit: {
-      launchProfile: 'bas-spadex',
-      altitudeKm: 400,
-      inclinationDeg: 51.6,
-      raanDeg: 74,
-      initialAnomalyDeg: 18,
-    },
-    power: {
-      busPowerMode: 'Nominal',
-      solarCellAreaM2: 0.105,
-      solarCellEfficiencyPct: 29.5,
-      solarPeakGenerationW: 38.0,
-      solarEfficiencyFactor: 0.8,
-      batteryCapacityWh: 104,
-      initialBatterySoC: 88,
-      minSafeSoC: 30,
-      obcPowerW: 1.2,
-      adcsPowerW: 2.8,
-      epsThermalPowerW: 1.1,
-      commsRxPowerW: 0.45,
-      commsTxPowerW: 4.5,
-      payloadStandbyW: 0.5,
-      payloadActiveW: 8.5,
-      payloadDutyCyclePct: 18,
-      commsDutyCyclePct: 14,
-    },
-    adcs: {
-      starTrackerModel: 'LEOS Micro Star Sensor (MSS) + Rendezvous Lidar',
-      sunSensorModel: 'LEOS Digital Fine Sun Sensor (DFSS)',
-      pointingAccuracyArcsec: 14,
-      jitterArcsecPerSec: 1.2,
-      reactionWheelMaxNms: 0.05,
-      initialMomentumNms: 0.01,
-      disturbanceTorqueMicroNm: 2.3,
-      slewDutyCyclePct: 26,
-      magnetorquerEnabled: true,
-      magnetorquerDipoleAm2: 0.9,
-      ccsdsApidHex: '0x024',
-    },
-    comms: {
-      band: 'S-Band',
-      ...ANTENNA_BAND_SPECS['S-Band'],
-    },
-    targets: [
-      {
-        id: 't-shar',
-        name: 'SDSC SHAR Sriharikota',
-        region: 'India',
-        lat: 13.72,
-        lon: 80.23,
-        priority: 'High',
-        swathKm: 180,
-        windowMinutesPerDay: 14,
-        enabled: true,
-      },
-      {
-        id: 't-blr-peenya',
-        name: 'ISTRAC Peenya Corridor',
-        region: 'India',
-        lat: 13.03,
-        lon: 77.51,
-        priority: 'High',
-        swathKm: 180,
-        windowMinutesPerDay: 14,
-        enabled: true,
-      },
-    ],
-    groundStations: DEFAULT_ISTRAC_STATIONS.map((s) => ({ ...s })),
+    specialOps: { ...DEFAULT_SPECIAL_OPS },
     updatedAt: new Date().toISOString(),
   },
 ];
@@ -481,6 +677,14 @@ interface MissionContextValue {
   observationWindows: ObservationWindow[];
   lastSavedToast: string | null;
   triggerSaveNow: () => void;
+  // Cloud Sync (Firebase Auth + Firestore)
+  user: User | null;
+  cloudSyncing: boolean;
+  cloudMissionIds: string[];
+  signInWithGoogle: () => Promise<void>;
+  signOutUser: () => Promise<void>;
+  saveActiveMissionToCloud: () => Promise<void>;
+  deleteCloudMission: (missionId: string) => Promise<void>;
 }
 
 const MissionContext = createContext<MissionContextValue | null>(null);
@@ -491,17 +695,20 @@ function loadInitialMissions(): MissionConfig[] {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0 && parsed[0].adcs && parsed[0].orbit?.launchProfile) {
-        const hasBas = parsed.some((m: MissionConfig) => m.id === 'preset-bas1-spadex-6u');
-        if (!hasBas) {
-          return [...parsed, PRESET_MISSIONS[PRESET_MISSIONS.length - 1]];
-        }
-        return parsed;
+        const existingIds = new Set(parsed.map((m: MissionConfig) => m.id));
+        const missingPresets = PRESET_MISSIONS.filter((p) => !existingIds.has(p.id));
+        return [...missingPresets, ...parsed];
       }
     }
   } catch {
     // Ignore storage parse error
   }
   return PRESET_MISSIONS;
+}
+
+function sanitizeDocId(rawId: string): string {
+  const cleaned = rawId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+  return cleaned.length > 0 ? cleaned : `mission_${Date.now()}`;
 }
 
 export const MissionProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -517,6 +724,66 @@ export const MissionProvider: React.FC<{ children: React.ReactNode }> = ({ child
   });
   const [activeModule, setActiveModule] = useState<ModuleId>('overview');
   const [lastSavedToast, setLastSavedToast] = useState<string | null>(null);
+
+  const [user, setUser] = useState<User | null>(null);
+  const [cloudSyncing, setCloudSyncing] = useState(false);
+  const [cloudMissionIds, setCloudMissionIds] = useState<string[]>([]);
+
+  const showToast = (msg: string, ms = 2600) => {
+    setLastSavedToast(msg);
+    window.setTimeout(() => setLastSavedToast(null), ms);
+  };
+
+  // Monitor Firebase Auth and fetch user's cloud-saved missions on sign-in
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (nextUser) => {
+      setUser(nextUser);
+      if (!nextUser) {
+        setCloudMissionIds([]);
+        return;
+      }
+      try {
+        setCloudSyncing(true);
+        const q = query(collection(db, 'missions'), where('ownerId', '==', nextUser.uid));
+        const snap = await getDocs(q);
+        const loadedIds: string[] = [];
+        const loadedConfigs: MissionConfig[] = [];
+        snap.forEach((docSnap) => {
+          const data = docSnap.data();
+          if (typeof data.payloadJson === 'string') {
+            try {
+              const parsed = JSON.parse(data.payloadJson) as MissionConfig;
+              if (parsed && parsed.id && parsed.orbit && parsed.power && parsed.adcs) {
+                loadedIds.push(parsed.id);
+                loadedConfigs.push(parsed);
+              }
+            } catch {
+              // ignore malformed record
+            }
+          }
+        });
+        setCloudMissionIds(loadedIds);
+        if (loadedConfigs.length > 0) {
+          setMissions((prev) => {
+            const byId = new Map<string, MissionConfig>();
+            prev.forEach((m) => byId.set(m.id, m));
+            loadedConfigs.forEach((m) => byId.set(m.id, m));
+            return Array.from(byId.values());
+          });
+          showToast(`Synced ${loadedConfigs.length} cloud mission${loadedConfigs.length > 1 ? 's' : ''}`);
+        }
+      } catch (err) {
+        try {
+          handleFirestoreError(err, OperationType.LIST, 'missions');
+        } catch {
+          showToast('Cloud sync requires verified sign-in');
+        }
+      } finally {
+        setCloudSyncing(false);
+      }
+    });
+    return () => unsub();
+  }, []);
 
   const activeMission = useMemo(
     () => missions.find((m) => m.id === activeId) ?? missions[0],
@@ -572,6 +839,13 @@ export const MissionProvider: React.FC<{ children: React.ReactNode }> = ({ child
         inclinationDeg: profileId === 'custom' ? prev.orbit.inclinationDeg : profile.inclinationDeg,
         raanDeg: profileId === 'custom' ? prev.orbit.raanDeg : profile.raanDeg,
       },
+      specialOps: {
+        ...DEFAULT_SPECIAL_OPS,
+        ...(prev.specialOps ?? {}),
+        spadexPowerTransferOn: profileId === 'spadex-c60' || profileId === 'bas-spadex',
+        tdsEpActive: profileId === 'tds01-ep',
+        tdsQkdActive: profileId === 'tds01-ep',
+      },
     }));
   };
 
@@ -601,8 +875,7 @@ export const MissionProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
     setMissions((prev) => [clone, ...prev]);
     setActiveId(clone.id);
-    setLastSavedToast(`Created "${trimmed}" in local storage`);
-    setTimeout(() => setLastSavedToast(null), 2600);
+    showToast(`Created "${trimmed}"`);
   };
 
   const resetActiveMission = () => {
@@ -614,19 +887,112 @@ export const MissionProvider: React.FC<{ children: React.ReactNode }> = ({ child
           : m
       )
     );
-    setLastSavedToast('Restored URSC/ISTRAC mission baseline');
-    setTimeout(() => setLastSavedToast(null), 2600);
+    showToast('Restored URSC/ISTRAC mission baseline');
+  };
+
+  const signInWithGoogle = async () => {
+    try {
+      await signInWithPopup(auth, googleProvider);
+      showToast('Signed in with Google for Cloud Mission Sync');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Sign-in cancelled';
+      showToast(msg.includes('popup-closed') ? 'Sign-in cancelled' : 'Sign-in failed');
+    }
+  };
+
+  const signOutUser = async () => {
+    await signOut(auth);
+    setCloudMissionIds([]);
+    showToast('Signed out of Cloud Mission Sync');
+  };
+
+  const saveActiveMissionToCloud = async () => {
+    if (!auth.currentUser) {
+      await signInWithGoogle();
+      if (!auth.currentUser) return;
+    }
+    const uid = auth.currentUser.uid;
+    const docId = sanitizeDocId(`${uid.slice(0, 8)}_${activeMission.id}`);
+    const path = `missions/${docId}`;
+    const ref = doc(db, 'missions', docId);
+    try {
+      setCloudSyncing(true);
+      const existing = await getDoc(ref);
+      const payloadJson = JSON.stringify(activeMission);
+      if (existing.exists()) {
+        await setDoc(
+          ref,
+          {
+            ownerId: uid,
+            missionId: docId,
+            name: activeMission.name.slice(0, 120),
+            designation: activeMission.designation.slice(0, 40),
+            formFactor: activeMission.formFactor,
+            launchProfile: activeMission.orbit.launchProfile,
+            altitudeKm: activeMission.orbit.altitudeKm,
+            inclinationDeg: activeMission.orbit.inclinationDeg,
+            payloadJson,
+            createdAt: existing.data().createdAt,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: false }
+        );
+      } else {
+        await setDoc(ref, {
+          ownerId: uid,
+          missionId: docId,
+          name: activeMission.name.slice(0, 120),
+          designation: activeMission.designation.slice(0, 40),
+          formFactor: activeMission.formFactor,
+          launchProfile: activeMission.orbit.launchProfile,
+          altitudeKm: activeMission.orbit.altitudeKm,
+          inclinationDeg: activeMission.orbit.inclinationDeg,
+          payloadJson,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      setCloudMissionIds((prev) => (prev.includes(activeMission.id) ? prev : [...prev, activeMission.id]));
+      showToast(`Synced "${activeMission.name}" to Cloud`);
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.WRITE, path);
+      } catch {
+        showToast('Cloud save failed — saved locally');
+      }
+    } finally {
+      setCloudSyncing(false);
+    }
+  };
+
+  const deleteCloudMission = async (missionId: string) => {
+    if (!auth.currentUser) return;
+    const docId = sanitizeDocId(`${auth.currentUser.uid.slice(0, 8)}_${missionId}`);
+    const path = `missions/${docId}`;
+    try {
+      await deleteDoc(doc(db, 'missions', docId));
+      setCloudMissionIds((prev) => prev.filter((id) => id !== missionId));
+      showToast('Removed mission from Cloud');
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.DELETE, path);
+      } catch {
+        showToast('Could not remove cloud mission');
+      }
+    }
   };
 
   const triggerSaveNow = () => {
     try {
       localStorage.setItem(STORAGE_KEY_MISSIONS, JSON.stringify(missions));
       localStorage.setItem(STORAGE_KEY_ACTIVE, activeMission.id);
-      setLastSavedToast(`Saved "${activeMission.name}" locally`);
-      setTimeout(() => setLastSavedToast(null), 2400);
+      if (auth.currentUser) {
+        void saveActiveMissionToCloud();
+      } else {
+        showToast(`Saved "${activeMission.name}" locally`);
+      }
     } catch {
-      setLastSavedToast('Local storage save failed');
-      setTimeout(() => setLastSavedToast(null), 2400);
+      showToast('Local storage save failed');
     }
   };
 
@@ -660,6 +1026,13 @@ export const MissionProvider: React.FC<{ children: React.ReactNode }> = ({ child
         observationWindows,
         lastSavedToast,
         triggerSaveNow,
+        user,
+        cloudSyncing,
+        cloudMissionIds,
+        signInWithGoogle,
+        signOutUser,
+        saveActiveMissionToCloud,
+        deleteCloudMission,
       }}
     >
       {children}

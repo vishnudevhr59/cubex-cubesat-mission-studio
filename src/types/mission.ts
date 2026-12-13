@@ -1,8 +1,23 @@
 export type CubeSatFormFactor = '1U' | '2U' | '3U' | '6U' | '12U';
 
-export type IndianLaunchProfileId = 'pslv-sso' | 'sslv-leo' | 'poem-platform' | 'bas-spadex' | 'custom';
+export type IndianLaunchProfileId =
+  | 'pslv-sso'
+  | 'spadex-c60'
+  | 'tds01-ep'
+  | 'bas-spadex'
+  | 'poem-platform'
+  | 'sslv-leo'
+  | 'custom';
 
 export type BusPowerMode = 'Nominal' | 'Payload Imaging' | 'Eclipse Safe Mode';
+
+export interface SpecialOpsConfig {
+  idrssRelayEnabled: boolean;
+  spadexPowerTransferOn: boolean;
+  spadexClosingRateMs: number;
+  tdsEpActive: boolean;
+  tdsQkdActive: boolean;
+}
 
 export type MissionObjectiveType =
   | 'Earth Observation'
@@ -153,6 +168,7 @@ export interface MissionConfig {
   comms: CommsConfig;
   targets: ObservationTarget[];
   groundStations: GroundStation[];
+  specialOps?: SpecialOpsConfig;
   updatedAt: string;
 }
 
