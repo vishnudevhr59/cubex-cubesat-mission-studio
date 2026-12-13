@@ -35,14 +35,14 @@ export const INDIAN_LAUNCH_PROFILES: Record<
 > = {
   'pslv-sso': {
     id: 'pslv-sso',
-    name: 'PSLV Sun-Synchronous Orbit',
+    name: 'PSLV Sun-Synchronous Orbit (500 km, 97.4°)',
     vehicle: 'PSLV-XL / PSLV-CA (SDSC SHAR)',
-    altitudeKm: 550,
-    inclinationDeg: 97.6,
+    altitudeKm: 500,
+    inclinationDeg: 97.4,
     raanDeg: 42,
-    orbitType: '500–600 km SSO (10:30 LTAN)',
+    orbitType: '500 km SSO (10:30 LTAN)',
     description:
-      'Primary ISRO Earth observation trajectory providing consistent solar illumination angles and frequent high-latitude Svalbard & BLR passes.',
+      'Primary ISRO 3U/6U Earth observation trajectory providing consistent solar illumination angles and high-latitude Svalbard & BLR Peenya passes.',
   },
   'sslv-leo': {
     id: 'sslv-leo',
@@ -53,7 +53,7 @@ export const INDIAN_LAUNCH_PROFILES: Record<
     raanDeg: 95,
     orbitType: '450 km Mid-Inclination LEO',
     description:
-      'Rapid-turnaround Small Satellite Launch Vehicle orbit delivering frequent passes over Bengaluru, Lucknow, Mauritius, and Brunei.',
+      'Rapid-turnaround Small Satellite Launch Vehicle orbit delivering frequent passes over Bengaluru (Peenya), Lucknow, Mauritius, and Brunei.',
   },
   'poem-platform': {
     id: 'poem-platform',
@@ -62,16 +62,27 @@ export const INDIAN_LAUNCH_PROFILES: Record<
     altitudeKm: 380,
     inclinationDeg: 55.0,
     raanDeg: 68,
-    orbitType: '350–400 km Hosted Payload LEO',
+    orbitType: '380 km Hosted Payload LEO',
     description:
       'Spent PS4 upper-stage stabilized orbital testbed with shared solar power, NGC attitude control, and ISTRAC S-Band telemetry support.',
+  },
+  'bas-spadex': {
+    id: 'bas-spadex',
+    name: 'BAS-1 Co-Orbit & SpaDeX Rendezvous',
+    vehicle: 'Bharatiya Antariksh Station (BAS-1) / SpaDeX BDS',
+    altitudeKm: 400,
+    inclinationDeg: 51.6,
+    raanDeg: 74,
+    orbitType: '400 km, 51.6° Co-Orbit & Docking',
+    description:
+      'Bharatiya Antariksh Station LEO co-orbit enabling SpaDeX Bharatiya Docking System (BDS) proximity rendezvous, relative navigation, and power transfer.',
   },
   custom: {
     id: 'custom',
     name: 'Custom Orbital Elements',
     vehicle: 'User-Defined Launch Trajectory',
-    altitudeKm: 540,
-    inclinationDeg: 97.5,
+    altitudeKm: 500,
+    inclinationDeg: 97.4,
     raanDeg: 45,
     orbitType: 'User-Configured LEO',
     description: 'Manual altitude, inclination, and ascending node specification.',

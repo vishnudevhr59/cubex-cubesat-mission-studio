@@ -4,13 +4,16 @@ import {
   AlertTriangle,
   Camera,
   Cpu,
+  Gauge,
   HardDrive,
+  Layers,
   Orbit,
   Pause,
   Play,
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Zap,
 } from 'lucide-react';
 import {
@@ -30,7 +33,7 @@ import {
 import { useMission } from '../store/missionStore';
 
 type BusProtocol = 'I2C' | 'SPI' | 'UART' | 'PWR';
-type FaultType = 'SEU' | 'STUCK_I2C' | 'LATCHUP';
+type FaultType = 'SEU' | 'STUCK_I2C' | 'LATCHUP' | 'RW_SATURATION';
 type FdirStage = 'NOMINAL' | 'DETECTED' | 'ISOLATED' | 'RECOVERING' | 'RECOVERED';
 
 interface AvionicsNode {
@@ -224,6 +227,7 @@ export const AvionicsDigitalTwinModule: React.FC = () => {
   // 1. AVIONICS DATA-BUS & FDIR FAULT INJECTION STATE
   // =========================================================================
   const [selectedNodeId, setSelectedNodeId] = useState<string>('fram-mem');
+  const [rwMomentumPct, setRwMomentumPct] = useState<number>(42);
   const [activeFault, setActiveFault] = useState<{
     nodeId: string;
     type: FaultType;
@@ -232,6 +236,7 @@ export const AvionicsDigitalTwinModule: React.FC = () => {
     tmrVotes: [string, string, string];
     watchdogCountMs: number;
     statusMessage: string;
+    autoSafeModeEngaged: boolean;
   } | null>(null);
   const [fdirLogs, setFdirLogs] = useState<FdirLogEntry[]>([
     {
@@ -250,7 +255,10 @@ export const AvionicsDigitalTwinModule: React.FC = () => {
   );
 
   const injectFault = (nodeId: string, type: FaultType) => {
-    const target = AVIONICS_NODES.find((n) => n.id === nodeId) ?? selectedNode;
+    const target =
+      type === 'RW_SATURATION'
+        ? AVIONICS_NODES.find((n) => n.id === 'mag-3axis') ?? selectedNode
+        : AVIONICS_NODES.find((n) => n.id === nodeId) ?? selectedNode;
     setSelectedNodeId(target.id);
 
     const nowStr = new Date().toLocaleTimeString('en-GB', { hour12: false });
@@ -259,31 +267,44 @@ export const AvionicsDigitalTwinModule: React.FC = () => {
         ? 'Single-Event Upset (SEU Bit-Flip)'
         : type === 'STUCK_I2C'
         ? 'Stuck I²C Bus Line (SDA Low)'
+        : type === 'RW_SATURATION'
+        ? 'Reaction-Wheel Saturation (> 95% H_max)'
         : 'Radiation Latch-Up (SEL Overcurrent)';
 
     const mechanismLabel =
       type === 'SEU'
         ? 'TMR 2-of-3 Majority Voter + Memory Scrub'
         : type === 'STUCK_I2C'
-        ? 'OBC Watchdog Timeout + 9-Clock SCL Bus Clear'
-        : `${target.rail} Current-Limiting eFuse Trip + Cold Power-Cycle`;
+        ? 'Auto Safe Mode + Watchdog 9-Clock SCL Bus Clear'
+        : type === 'RW_SATURATION'
+        ? 'Auto Safe Mode + 3-Axis MTQ Momentum Dump (B-Cross)'
+        : `Auto Safe Mode + ${target.rail} eFuse Trip & Power-Cycle`;
+
+    const needsSafeMode = type !== 'SEU';
+    if (type === 'RW_SATURATION') {
+      setRwMomentumPct(98);
+    }
 
     // Stage 1: DETECTED
     setActiveFault({
       nodeId: target.id,
       type,
       stage: 'DETECTED',
-      railCurrentMa: type === 'LATCHUP' ? 1940 : target.nominalMa,
+      railCurrentMa: type === 'LATCHUP' ? 1940 : type === 'RW_SATURATION' ? 520 : target.nominalMa,
       tmrVotes: type === 'SEU' ? ['0xA4F2', '0xA4F2', '0xA4F0'] : ['0xA4F2', '0xA4F2', '0xA4F2'],
       watchdogCountMs: type === 'STUCK_I2C' ? 1200 : 12,
-      statusMessage: `${faultLabel} detected on ${target.label} (${target.bus} / ${target.rail}).`,
+      autoSafeModeEngaged: false,
+      statusMessage:
+        type === 'RW_SATURATION'
+          ? 'Reaction Wheel momentum reached 98% H_max — loss of 3-axis fine pointing imminent!'
+          : `${faultLabel} detected on ${target.label} (${target.bus} / ${target.rail}).`,
     });
 
     setFdirLogs((prev) => [
       {
         id: `${Date.now()}-det`,
         timestamp: nowStr,
-        nodeLabel: target.label,
+        nodeLabel: type === 'RW_SATURATION' ? 'ADCS Reaction Wheel Assembly' : target.label,
         fault: faultLabel,
         mechanism: 'FDIR Anomaly Triggered',
         outcome: 'DETECTED',
@@ -291,16 +312,25 @@ export const AvionicsDigitalTwinModule: React.FC = () => {
       ...prev.slice(0, 7),
     ]);
 
-    // Stage 2: ISOLATED (after 1.1s)
+    // Stage 2: ISOLATED (after 1.1s) — Auto-engage Flight Mode 6 (SAFE MODE) for critical faults
     window.setTimeout(() => {
+      if (needsSafeMode) {
+        setFlightMode(6);
+      }
+      if (type === 'RW_SATURATION') {
+        setRwMomentumPct(74);
+      }
       setActiveFault((cur) =>
         cur && cur.nodeId === target.id && cur.type === type
           ? {
               ...cur,
               stage: 'ISOLATED',
-              railCurrentMa: type === 'LATCHUP' ? 0 : target.nominalMa,
+              railCurrentMa: type === 'LATCHUP' ? 0 : type === 'RW_SATURATION' ? 310 : target.nominalMa,
               watchdogCountMs: type === 'STUCK_I2C' ? 2000 : 8,
-              statusMessage: `Fault isolated via ${mechanismLabel}.`,
+              autoSafeModeEngaged: needsSafeMode,
+              statusMessage: needsSafeMode
+                ? `MODE 6 SAFE MODE engaged automatically. Isolating via ${mechanismLabel}.`
+                : `Fault isolated inline via ${mechanismLabel}.`,
             }
           : cur
       );
@@ -308,7 +338,7 @@ export const AvionicsDigitalTwinModule: React.FC = () => {
         {
           id: `${Date.now()}-iso`,
           timestamp: new Date().toLocaleTimeString('en-GB', { hour12: false }),
-          nodeLabel: target.label,
+          nodeLabel: type === 'RW_SATURATION' ? 'ADCS Reaction Wheel Assembly' : target.label,
           fault: faultLabel,
           mechanism: mechanismLabel,
           outcome: 'ISOLATED',
@@ -317,8 +347,11 @@ export const AvionicsDigitalTwinModule: React.FC = () => {
       ]);
     }, 1100);
 
-    // Stage 3: RECOVERING (after 2.4s)
+    // Stage 3: RECOVERING (after 2.5s)
     window.setTimeout(() => {
+      if (type === 'RW_SATURATION') {
+        setRwMomentumPct(36);
+      }
       setActiveFault((cur) =>
         cur && cur.nodeId === target.id && cur.type === type
           ? {
@@ -331,15 +364,23 @@ export const AvionicsDigitalTwinModule: React.FC = () => {
                 type === 'SEU'
                   ? 'TMR Bank C scrubbed to 0xA4F2 — verifying ECC checksum...'
                   : type === 'STUCK_I2C'
-                  ? '9 SCL clock pulses cleared SDA hold — re-enumerating I²C slaves...'
-                  : `eFuse re-closed on ${target.rail} rail — peripheral POST running...`,
+                  ? '9 SCL clock pulses cleared SDA hold — re-enumerating I²C bus from Safe Mode...'
+                  : type === 'RW_SATURATION'
+                  ? 'Magnetorquers desaturating RW wheel momentum (98% → 36%) against geomagnetic field...'
+                  : `eFuse re-closed on ${target.rail} rail — peripheral POST verifying nominal state...`,
             }
           : cur
       );
-    }, 2400);
+    }, 2500);
 
-    // Stage 4: RECOVERED (after 3.8s)
+    // Stage 4: RECOVERED (after 4.0s) — Autonomously restore MODE 4 NOMINAL
     window.setTimeout(() => {
+      if (needsSafeMode) {
+        setFlightMode(4);
+      }
+      if (type === 'RW_SATURATION') {
+        setRwMomentumPct(22);
+      }
       setActiveFault((cur) =>
         cur && cur.nodeId === target.id && cur.type === type
           ? {
@@ -348,7 +389,11 @@ export const AvionicsDigitalTwinModule: React.FC = () => {
               railCurrentMa: target.nominalMa,
               tmrVotes: ['0xA4F2', '0xA4F2', '0xA4F2'],
               watchdogCountMs: 0,
-              statusMessage: `${target.label} autonomously recovered — bus & power rail nominal.`,
+              autoSafeModeEngaged: false,
+              statusMessage:
+                type === 'RW_SATURATION'
+                  ? 'RW momentum desaturated to 22% — spacecraft autonomously restored to MODE 4 NOMINAL.'
+                  : `${target.label} self-healed & verified — spacecraft restored to MODE 4 NOMINAL.`,
             }
           : cur
       );
@@ -356,14 +401,16 @@ export const AvionicsDigitalTwinModule: React.FC = () => {
         {
           id: `${Date.now()}-rec`,
           timestamp: new Date().toLocaleTimeString('en-GB', { hour12: false }),
-          nodeLabel: target.label,
+          nodeLabel: type === 'RW_SATURATION' ? 'ADCS Reaction Wheel Assembly' : target.label,
           fault: faultLabel,
-          mechanism: 'Autonomous FDIR Recovery Verified',
+          mechanism: needsSafeMode
+            ? 'Self-Healing Complete · Returned to MODE 4 NOMINAL'
+            : 'Autonomous TMR Scrub Verified',
           outcome: 'RECOVERED',
         },
         ...prev.slice(0, 7),
       ]);
-    }, 3800);
+    }, 4000);
   };
 
   // =========================================================================
@@ -555,6 +602,76 @@ export const AvionicsDigitalTwinModule: React.FC = () => {
     };
   }, [missionMonth, thermalEmissivity, radiatorAreaM2]);
 
+  // =========================================================================
+  // 5. SPACE INTELLIGENCE 2040: GENERATIVE STRUCTURAL MASS-SAVINGS COMPARATOR
+  // =========================================================================
+  const [launchLoadG, setLaunchLoadG] = useState<number>(14);
+  const [safetyFactor, setSafetyFactor] = useState<number>(1.5);
+
+  const structuralComp = useMemo(() => {
+    // Baseline Traditional CNC-Milled 6061-T6 chassis + payload brackets (grams)
+    const baseCncChassisG =
+      activeMission.formFactor === '12U'
+        ? 2450
+        : activeMission.formFactor === '6U'
+        ? 1380
+        : 640;
+    const baseCncBracketsG =
+      activeMission.formFactor === '12U'
+        ? 680
+        : activeMission.formFactor === '6U'
+        ? 390
+        : 195;
+
+    // Load & safety-factor scaling
+    const loadScale = 0.85 + (launchLoadG / 14) * 0.12 + (safetyFactor - 1.25) * 0.16;
+    const cncChassisG = Math.round(baseCncChassisG * loadScale);
+    const cncBracketsG = Math.round(baseCncBracketsG * loadScale);
+    const cncTotalG = cncChassisG + cncBracketsG;
+
+    // AI Topology-Optimized 6061-T6 lattice (31–37% lighter while preserving modal stiffness)
+    const topoEfficiency = Math.max(0.61, Math.min(0.71, 0.63 + (safetyFactor - 1.25) * 0.08));
+    const aiChassisG = Math.round(cncChassisG * topoEfficiency);
+    const aiBracketsG = Math.round(cncBracketsG * (topoEfficiency - 0.04));
+    const aiTotalG = aiChassisG + aiBracketsG;
+
+    const massSavedG = cncTotalG - aiTotalG;
+    const massSavedPct = Number(((massSavedG / cncTotalG) * 100).toFixed(1));
+
+    // 1st Fundamental Modal Frequency (Hz) — must exceed 100 Hz for PSLV/SSLV fairing
+    const cncFreqHz = Math.round(138 - (activeMission.formFactor === '12U' ? 18 : activeMission.formFactor === '6U' ? 8 : 0) + (safetyFactor - 1.25) * 14);
+    const aiFreqHz = Math.round(cncFreqHz * 1.14); // Higher stiffness-to-mass ratio via load-path lattice
+
+    const chartData = [
+      {
+        part: 'Primary Frame',
+        CNC: cncChassisG,
+        GenerativeAI: aiChassisG,
+      },
+      {
+        part: 'Payload Brackets',
+        CNC: cncBracketsG,
+        GenerativeAI: aiBracketsG,
+      },
+      {
+        part: 'Total Structure',
+        CNC: cncTotalG,
+        GenerativeAI: aiTotalG,
+      },
+    ];
+
+    return {
+      cncTotalG,
+      aiTotalG,
+      massSavedG,
+      massSavedPct,
+      cncFreqHz,
+      aiFreqHz,
+      passesPslvStiffness: aiFreqHz >= 100,
+      chartData,
+    };
+  }, [activeMission.formFactor, launchLoadG, safetyFactor]);
+
   const busColor = (bus: BusProtocol, isFaulted: boolean) => {
     if (isFaulted) return '#f43f5e';
     if (bus === 'I2C') return '#f59e0b';
@@ -579,10 +696,10 @@ export const AvionicsDigitalTwinModule: React.FC = () => {
               <span className="text-emerald-400">● TELEMETRY SYNCED</span>
             </div>
             <h1 className="text-2xl font-display font-bold text-white tracking-tight">
-              Level 3 Spacecraft Avionics, Flight Software &amp; Digital Twin
+              Level 4 Spacecraft Avionics, Autonomous FDIR &amp; Living Digital Twin
             </h1>
             <p className="text-xs sm:text-sm text-slate-400">
-              Live Battery State-of-Health (SoH) tracking and Stefan-Boltzmann radiative thermal balance (Q = ε·σ·A·T⁴) across a 24-month orbital life.
+              Live Battery SoH &amp; Stefan-Boltzmann thermal balance, AI Generative Structural Mass Optimization, and autonomous Fault-to-Safe-Mode Self-Healing.
             </p>
           </div>
 
@@ -692,6 +809,158 @@ export const AvionicsDigitalTwinModule: React.FC = () => {
                 <Line yAxisId="rad" type="monotone" dataKey="actualRadW" name="Radiated Heat εσAT⁴ (W)" stroke="#f59e0b" strokeWidth={1.8} dot={false} />
               </LineChart>
             </ResponsiveContainer>
+          </div>
+        </div>
+      </div>
+
+      {/* ================================================================= */}
+      {/* LEVEL 4: GENERATIVE STRUCTURAL MASS-SAVINGS COMPARATOR (6061-T6)  */}
+      {/* ================================================================= */}
+      <div className="bg-[#0a1020] border border-purple-500/35 rounded-xl p-5 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2 text-[11px] font-mono text-purple-300">
+              <Sparkles className="w-3.5 h-3.5 text-purple-400" />
+              AUTONOMOUS SPACE INTELLIGENCE 2040 · GENERATIVE STRUCTURE
+            </div>
+            <h2 className="text-base font-display font-semibold text-white mt-0.5 flex items-center gap-2">
+              <Layers className="w-4 h-4 text-cyan-400" />
+              Generative Structural Mass-Savings Comparator ({activeMission.formFactor} · Al 6061-T6)
+            </h2>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Compare traditional CNC-milled billet frame mass against AI topology-optimized 6061-T6 lattice structures under PSLV/SSLV quasi-static launch loads
+            </p>
+          </div>
+          <span className="px-3 py-1 rounded text-xs font-mono font-semibold border bg-emerald-950/60 border-emerald-500/50 text-emerald-300">
+            ● {structuralComp.massSavedPct}% MASS SAVED (+{structuralComp.massSavedG} g PAYLOAD BUDGET)
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
+          {/* Left: Sliders + KPI Comparison Cards */}
+          <div className="xl:col-span-5 flex flex-col justify-between space-y-4">
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <div className="p-3 rounded-lg bg-[#070c18] border border-slate-800 space-y-1.5">
+                <div className="flex justify-between">
+                  <span className="text-slate-300">PSLV/SSLV Load</span>
+                  <span className="font-mono text-cyan-300 tabular-nums">{launchLoadG} G</span>
+                </div>
+                <input
+                  type="range"
+                  min={10}
+                  max={20}
+                  step={1}
+                  value={launchLoadG}
+                  onChange={(e) => setLaunchLoadG(Number(e.target.value))}
+                  className="w-full h-1.5"
+                />
+              </div>
+
+              <div className="p-3 rounded-lg bg-[#070c18] border border-slate-800 space-y-1.5">
+                <div className="flex justify-between">
+                  <span className="text-slate-300">Yield Safety Factor</span>
+                  <span className="font-mono text-purple-300 tabular-nums">{safetyFactor.toFixed(2)}×</span>
+                </div>
+                <input
+                  type="range"
+                  min={1.25}
+                  max={2.0}
+                  step={0.05}
+                  value={safetyFactor}
+                  onChange={(e) => setSafetyFactor(Number(e.target.value))}
+                  className="w-full h-1.5"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-3 font-mono text-xs tabular-nums">
+              <div className="p-3 rounded-lg bg-[#070c18] border border-slate-800">
+                <div className="text-[11px] font-sans text-slate-400">Traditional CNC</div>
+                <div className="text-lg font-semibold text-slate-200 mt-0.5">
+                  {structuralComp.cncTotalG} <span className="text-[10px] text-slate-500">g</span>
+                </div>
+                <div className="text-[10px] text-slate-500 mt-0.5">f₁ = {structuralComp.cncFreqHz} Hz</div>
+              </div>
+
+              <div className="p-3 rounded-lg bg-cyan-950/25 border border-cyan-500/40">
+                <div className="text-[11px] font-sans text-cyan-300">AI Topology Opt.</div>
+                <div className="text-lg font-semibold text-cyan-200 mt-0.5">
+                  {structuralComp.aiTotalG} <span className="text-[10px] text-cyan-400/70">g</span>
+                </div>
+                <div className="text-[10px] text-emerald-400 mt-0.5">f₁ = {structuralComp.aiFreqHz} Hz (PASS)</div>
+              </div>
+
+              <div className="p-3 rounded-lg bg-emerald-950/25 border border-emerald-500/40">
+                <div className="text-[11px] font-sans text-emerald-300">Freed Mass</div>
+                <div className="text-lg font-semibold text-emerald-300 mt-0.5">
+                  −{structuralComp.massSavedG} <span className="text-[10px] text-emerald-400/80">g</span>
+                </div>
+                <div className="text-[10px] text-emerald-400 mt-0.5">−{structuralComp.massSavedPct}% chassis</div>
+              </div>
+            </div>
+
+            {/* Side-by-side Structural Frame Schematic Preview */}
+            <div className="grid grid-cols-2 gap-3 text-[11px] font-mono">
+              <div className="p-2.5 rounded-lg bg-[#050811] border border-slate-800 flex items-center gap-3">
+                <svg viewBox="0 0 64 64" className="w-12 h-12 shrink-0" aria-hidden="true">
+                  <rect x="6" y="6" width="52" height="52" rx="4" fill="none" stroke="#64748b" strokeWidth="4" />
+                  <line x1="6" y1="24" x2="58" y2="24" stroke="#64748b" strokeWidth="3" />
+                  <line x1="6" y1="40" x2="58" y2="40" stroke="#64748b" strokeWidth="3" />
+                  <line x1="24" y1="6" x2="24" y2="58" stroke="#64748b" strokeWidth="3" />
+                  <line x1="40" y1="6" x2="40" y2="58" stroke="#64748b" strokeWidth="3" />
+                </svg>
+                <div>
+                  <div className="text-slate-300 font-semibold">CNC Billet Frame</div>
+                  <div className="text-slate-500">Orthogonal milled ribs · Uniform wall thickness</div>
+                </div>
+              </div>
+
+              <div className="p-2.5 rounded-lg bg-[#050811] border border-cyan-500/35 flex items-center gap-3">
+                <svg viewBox="0 0 64 64" className="w-12 h-12 shrink-0" aria-hidden="true">
+                  <rect x="6" y="6" width="52" height="52" rx="5" fill="none" stroke="#22d3ee" strokeWidth="2.5" />
+                  <path d="M6 6 L32 32 L58 6 M6 58 L32 32 L58 58 M6 32 L32 6 L58 32 L32 58 Z" fill="none" stroke="#a855f7" strokeWidth="2" />
+                  <circle cx="32" cy="32" r="7" fill="#06b6d4" fillOpacity="0.25" stroke="#22d3ee" strokeWidth="1.6" />
+                </svg>
+                <div>
+                  <div className="text-cyan-200 font-semibold">AI Topology Lattice</div>
+                  <div className="text-slate-400">Principal-stress truss · +14% modal stiffness</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Right: Grouped Mass Savings Chart */}
+          <div className="xl:col-span-7 bg-[#070c18] border border-slate-800 rounded-xl p-4 flex flex-col justify-between">
+            <div className="flex items-center justify-between text-xs mb-2">
+              <span className="font-display font-semibold text-white">
+                6061-T6 Structural Mass Comparison (grams)
+              </span>
+              <span className="font-mono text-slate-400">URSC Modal Req: f₁ ≥ 100 Hz</span>
+            </div>
+            <div className="h-[190px] w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={structuralComp.chartData} margin={{ top: 8, right: 16, left: -8, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                  <XAxis dataKey="part" stroke="#64748b" tick={{ fontSize: 11, fill: '#cbd5e1' }} />
+                  <YAxis stroke="#64748b" tick={{ fontSize: 11, fill: '#94a3b8' }} tickFormatter={(v) => `${v}g`} />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#0b1222',
+                      borderColor: '#1e293b',
+                      fontSize: '12px',
+                      borderRadius: '8px',
+                    }}
+                    formatter={(v: unknown, name?: unknown) => [
+                      `${Number(v)} g`,
+                      name === 'CNC' ? 'Traditional CNC 6061-T6' : 'AI Topology-Optimized 6061-T6',
+                    ]}
+                  />
+                  <Legend wrapperStyle={{ fontSize: '11px' }} />
+                  <Bar dataKey="CNC" name="Traditional CNC 6061-T6" fill="#64748b" radius={[5, 5, 0, 0]} />
+                  <Bar dataKey="GenerativeAI" name="AI Topology-Optimized" fill="#06b6d4" radius={[5, 5, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
           </div>
         </div>
       </div>
@@ -876,9 +1145,14 @@ export const AvionicsDigitalTwinModule: React.FC = () => {
               </div>
             </div>
 
-            {/* 3 Fault Injection Triggers */}
+            {/* 4 Autonomous Fault-to-Safe-Mode Self-Healing Triggers */}
             <div className="space-y-2">
-              <div className="text-xs font-medium text-slate-300">Inject Radiation / Bus Fault:</div>
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-slate-300">Fault-to-Safe-Mode Self-Healing Simulator:</span>
+                <span className="font-mono text-[11px] text-purple-300 tabular-nums">
+                  RW Mom: {rwMomentumPct}%
+                </span>
+              </div>
               <button
                 type="button"
                 onClick={() => injectFault(selectedNode.id, 'SEU')}
@@ -886,7 +1160,7 @@ export const AvionicsDigitalTwinModule: React.FC = () => {
               >
                 <span className="flex items-center gap-2">
                   <HardDrive className="w-3.5 h-3.5 text-amber-400" />
-                  SEU Bit-Flip (TMR 3-Vote)
+                  SEU Bit-Flip (TMR 3-Vote Scrub)
                 </span>
                 <span className="font-mono text-[11px]">Inject →</span>
               </button>
@@ -897,7 +1171,18 @@ export const AvionicsDigitalTwinModule: React.FC = () => {
               >
                 <span className="flex items-center gap-2">
                   <AlertTriangle className="w-3.5 h-3.5 text-cyan-400" />
-                  Stuck I²C Line (OBC Watchdog)
+                  Stuck I²C Bus (Auto Safe Mode + WDT)
+                </span>
+                <span className="font-mono text-[11px]">Inject →</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => injectFault(selectedNode.id, 'RW_SATURATION')}
+                className="w-full flex items-center justify-between px-3 py-2 text-xs font-medium text-purple-200 bg-purple-950/35 border border-purple-500/45 hover:bg-purple-950/55 rounded-lg transition-colors"
+              >
+                <span className="flex items-center gap-2">
+                  <Gauge className="w-3.5 h-3.5 text-purple-400" />
+                  RW Saturation &gt;95% (Safe Mode → MTQ Dump)
                 </span>
                 <span className="font-mono text-[11px]">Inject →</span>
               </button>
@@ -908,7 +1193,7 @@ export const AvionicsDigitalTwinModule: React.FC = () => {
               >
                 <span className="flex items-center gap-2">
                   <Zap className="w-3.5 h-3.5 text-rose-400" />
-                  Radiation Latch-Up (eFuse Cycle)
+                  Radiation Latch-Up (Safe Mode + eFuse)
                 </span>
                 <span className="font-mono text-[11px]">Inject →</span>
               </button>
@@ -931,16 +1216,21 @@ export const AvionicsDigitalTwinModule: React.FC = () => {
                   ) : (
                     <ShieldAlert className="w-4 h-4 text-rose-400" />
                   )}
-                  FDIR STATUS: {activeFault ? activeFault.stage : 'NOMINAL'}
+                  FDIR: {activeFault ? activeFault.stage : 'NOMINAL'}
+                  {activeFault?.autoSafeModeEngaged ? ' · SAFE MODE' : ''}
                 </span>
                 <span className="tabular-nums">
-                  {activeFault ? `${activeFault.railCurrentMa} mA` : `${selectedNode.nominalMa} mA`}
+                  {activeFault?.type === 'RW_SATURATION'
+                    ? `RW ${rwMomentumPct}%`
+                    : activeFault
+                    ? `${activeFault.railCurrentMa} mA`
+                    : `${selectedNode.nominalMa} mA`}
                 </span>
               </div>
               <p className="leading-relaxed text-slate-200">
                 {activeFault
                   ? activeFault.statusMessage
-                  : 'Hardware Watchdog, TMR triple-voting SRAM, and current-limiting eFuses armed across all rails.'}
+                  : 'Hardware Watchdog, TMR triple-voting SRAM, MTQ momentum-dump loop, and eFuses armed across all rails.'}
               </p>
             </div>
           </div>

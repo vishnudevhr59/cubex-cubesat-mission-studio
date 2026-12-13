@@ -30,7 +30,7 @@ export const DEFAULT_ISTRAC_STATIONS: GroundStation[] = [
   {
     id: 'gs-blr',
     code: 'BLR',
-    name: 'Bengaluru (BLR - ISTRAC HQ)',
+    name: 'Bengaluru (Peenya - ISTRAC HQ)',
     country: 'India',
     lat: 13.034,
     lon: 77.512,
@@ -377,6 +377,89 @@ export const PRESET_MISSIONS: MissionConfig[] = [
     groundStations: DEFAULT_ISTRAC_STATIONS.map((s) => ({ ...s })),
     updatedAt: new Date().toISOString(),
   },
+  {
+    id: 'preset-bas1-spadex-6u',
+    name: 'BAS-1 / SpaDeX BDS Rendezvous',
+    designation: 'URSC-6U-SDX01',
+    objective: 'Scientific Data Collection',
+    objectiveSummary:
+      'Bharatiya Antariksh Station (BAS-1) 400 km, 51.6° LEO co-orbit spacecraft demonstrating SpaDeX Bharatiya Docking System (BDS) proximity navigation, lidar alignment, and power transfer.',
+    observationTargetSummary: 'BAS-1 co-orbital rendezvous corridor, SDSC SHAR ascent track, and Peenya ISTRAC ground passes',
+    payloadType: 'Wide-Swath RGB Disaster Camera',
+    formFactor: '6U',
+    durationMonths: 24,
+    dataRequirementMbPerDay: 480,
+    collectionFrequencyPerDay: 8,
+    orbit: {
+      launchProfile: 'bas-spadex',
+      altitudeKm: 400,
+      inclinationDeg: 51.6,
+      raanDeg: 74,
+      initialAnomalyDeg: 18,
+    },
+    power: {
+      busPowerMode: 'Nominal',
+      solarCellAreaM2: 0.105,
+      solarCellEfficiencyPct: 29.5,
+      solarPeakGenerationW: 38.0,
+      solarEfficiencyFactor: 0.8,
+      batteryCapacityWh: 104,
+      initialBatterySoC: 88,
+      minSafeSoC: 30,
+      obcPowerW: 1.2,
+      adcsPowerW: 2.8,
+      epsThermalPowerW: 1.1,
+      commsRxPowerW: 0.45,
+      commsTxPowerW: 4.5,
+      payloadStandbyW: 0.5,
+      payloadActiveW: 8.5,
+      payloadDutyCyclePct: 18,
+      commsDutyCyclePct: 14,
+    },
+    adcs: {
+      starTrackerModel: 'LEOS Micro Star Sensor (MSS) + Rendezvous Lidar',
+      sunSensorModel: 'LEOS Digital Fine Sun Sensor (DFSS)',
+      pointingAccuracyArcsec: 14,
+      jitterArcsecPerSec: 1.2,
+      reactionWheelMaxNms: 0.05,
+      initialMomentumNms: 0.01,
+      disturbanceTorqueMicroNm: 2.3,
+      slewDutyCyclePct: 26,
+      magnetorquerEnabled: true,
+      magnetorquerDipoleAm2: 0.9,
+      ccsdsApidHex: '0x024',
+    },
+    comms: {
+      band: 'S-Band',
+      ...ANTENNA_BAND_SPECS['S-Band'],
+    },
+    targets: [
+      {
+        id: 't-shar',
+        name: 'SDSC SHAR Sriharikota',
+        region: 'India',
+        lat: 13.72,
+        lon: 80.23,
+        priority: 'High',
+        swathKm: 180,
+        windowMinutesPerDay: 14,
+        enabled: true,
+      },
+      {
+        id: 't-blr-peenya',
+        name: 'ISTRAC Peenya Corridor',
+        region: 'India',
+        lat: 13.03,
+        lon: 77.51,
+        priority: 'High',
+        swathKm: 180,
+        windowMinutesPerDay: 14,
+        enabled: true,
+      },
+    ],
+    groundStations: DEFAULT_ISTRAC_STATIONS.map((s) => ({ ...s })),
+    updatedAt: new Date().toISOString(),
+  },
 ];
 
 interface MissionContextValue {
@@ -408,6 +491,10 @@ function loadInitialMissions(): MissionConfig[] {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0 && parsed[0].adcs && parsed[0].orbit?.launchProfile) {
+        const hasBas = parsed.some((m: MissionConfig) => m.id === 'preset-bas1-spadex-6u');
+        if (!hasBas) {
+          return [...parsed, PRESET_MISSIONS[PRESET_MISSIONS.length - 1]];
+        }
         return parsed;
       }
     }

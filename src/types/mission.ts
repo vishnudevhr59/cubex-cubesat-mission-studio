@@ -1,6 +1,6 @@
 export type CubeSatFormFactor = '1U' | '2U' | '3U' | '6U' | '12U';
 
-export type IndianLaunchProfileId = 'pslv-sso' | 'sslv-leo' | 'poem-platform' | 'custom';
+export type IndianLaunchProfileId = 'pslv-sso' | 'sslv-leo' | 'poem-platform' | 'bas-spadex' | 'custom';
 
 export type BusPowerMode = 'Nominal' | 'Payload Imaging' | 'Eclipse Safe Mode';
 

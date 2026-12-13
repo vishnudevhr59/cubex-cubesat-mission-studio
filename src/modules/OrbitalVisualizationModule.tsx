@@ -1,20 +1,35 @@
 import React, { useState } from 'react';
 import { Compass, Info, Orbit, Rocket } from 'lucide-react';
-import { OrbitalViewport3D } from '../components/three/OrbitalViewport3D';
+import { OrbitalViewport3D, type OrbitalLiveTelemetry } from '../components/three/OrbitalViewport3D';
 import { INDIAN_LAUNCH_PROFILES } from '../engine/orbitalPhysics';
 import { useMission } from '../store/missionStore';
 import type { IndianLaunchProfileId } from '../types/mission';
 
-const LAUNCH_PROFILE_ORDER: IndianLaunchProfileId[] = ['pslv-sso', 'sslv-leo', 'poem-platform'];
+const LAUNCH_PROFILE_ORDER: IndianLaunchProfileId[] = [
+  'pslv-sso',
+  'sslv-leo',
+  'poem-platform',
+  'bas-spadex',
+];
 
 export const OrbitalVisualizationModule: React.FC = () => {
   const { activeMission, updateMission, setLaunchProfile, orbitMetrics } = useMission();
-  const [livePos, setLivePos] = useState({
+  const [livePos, setLivePos] = useState<OrbitalLiveTelemetry>({
     elapsedMinutes: 0,
     lat: 0,
     lon: 0,
     isSunlit: true,
-    activeStation: null as string | null,
+    activeStation: null,
+    activeStationCode: null,
+    elevationDeg: null,
+    azimuthDeg: null,
+    dopplerKhz: null,
+    ebN0Db: null,
+    linkMarginDb: null,
+    instantSolarW: 0,
+    instantLoadW: 0,
+    solarWingAngleDeg: 0,
+    spadexRangeM: null,
   });
 
   const setOrbitField = (field: 'altitudeKm' | 'inclinationDeg' | 'raanDeg', value: number) => {
@@ -32,7 +47,7 @@ export const OrbitalVisualizationModule: React.FC = () => {
             3D Orbital Visualization & Indian Launch Profiles
           </h1>
           <p className="text-sm text-slate-400 mt-1">
-            Configure PSLV Sun-Synchronous, SSLV 450 km Circular LEO, or POEM Orbital Platform trajectories and inspect real-time ISTRAC visibility beams.
+            Configure PSLV 500 km SSO, SSLV 450 km LEO, POEM Hosted Platform, or BAS-1 / SpaDeX 400 km co-orbit rendezvous trajectories with live ISTRAC beams.
           </p>
         </div>
         <div className="text-xs font-mono text-slate-400">
@@ -41,7 +56,7 @@ export const OrbitalVisualizationModule: React.FC = () => {
       </div>
 
       {/* Indian Launch Vehicle Orbit Preset Strip */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
         {LAUNCH_PROFILE_ORDER.map((id) => {
           const prof = INDIAN_LAUNCH_PROFILES[id];
           const active = activeMission.orbit.launchProfile === id;
@@ -155,8 +170,9 @@ export const OrbitalVisualizationModule: React.FC = () => {
                 />
                 <div className="flex justify-between text-[11px] text-slate-500 mt-1">
                   <span>380 km (POEM)</span>
+                  <span>400 km (BAS-1)</span>
                   <span>450 km (SSLV)</span>
-                  <span>550 km (PSLV SSO)</span>
+                  <span>500 km (PSLV SSO)</span>
                 </div>
               </div>
 
@@ -177,8 +193,9 @@ export const OrbitalVisualizationModule: React.FC = () => {
                 <div className="flex flex-wrap gap-2 mt-2">
                   {[
                     { label: 'SSLV 37.2°', val: 37.2 },
+                    { label: 'BAS-1 51.6°', val: 51.6 },
                     { label: 'POEM 55.0°', val: 55.0 },
-                    { label: 'PSLV SSO 97.6°', val: 97.6 },
+                    { label: 'PSLV SSO 97.4°', val: 97.4 },
                   ].map((preset) => (
                     <button
                       key={preset.label}

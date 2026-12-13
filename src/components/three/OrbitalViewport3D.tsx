@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { ChevronDown, ChevronUp, Pause, Play, RotateCcw } from 'lucide-react';
+import { ChevronDown, ChevronUp, Pause, Play } from 'lucide-react';
 import {
   EARTH_RADIUS_KM,
   computeElevationAngleDeg,
@@ -12,6 +12,8 @@ import {
   propagateSubSatellitePoint,
 } from '../../engine/orbitalPhysics';
 import type { MissionConfig } from '../../types/mission';
+
+export type OrbitalCameraMode = 'overview' | 'bus-closeup' | 'istrac-horizon';
 
 export interface OrbitalLiveTelemetry {
   elapsedMinutes: number;
@@ -27,6 +29,8 @@ export interface OrbitalLiveTelemetry {
   linkMarginDb: number | null;
   instantSolarW: number;
   instantLoadW: number;
+  solarWingAngleDeg: number;
+  spadexRangeM: number | null;
 }
 
 interface OrbitalViewport3DProps {
@@ -65,8 +69,7 @@ function latLonToVec3(latDeg: number, lonDeg: number, radius: number, out: THREE
 }
 
 /**
- * Generates a high-contrast procedural Earth surface texture with crisp Indian peninsula,
- * global continents, oceanic bathymetry, polar ice, and subtle engineering graticule.
+ * Generates high-contrast procedural Day Earth surface texture (zero external image URLs).
  */
 function createProceduralEarthTexture(maxAniso: number): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -75,13 +78,13 @@ function createProceduralEarthTexture(maxAniso: number): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d')!;
 
   const ocean = ctx.createLinearGradient(0, 0, 0, 512);
-  ocean.addColorStop(0, '#0c2646');
-  ocean.addColorStop(0.5, '#071c39');
-  ocean.addColorStop(1, '#0c2646');
+  ocean.addColorStop(0, '#0f3057');
+  ocean.addColorStop(0.5, '#092347');
+  ocean.addColorStop(1, '#0f3057');
   ctx.fillStyle = ocean;
   ctx.fillRect(0, 0, 1024, 512);
 
-  // Engineering lat/lon graticule
+  // Subtle lat/lon engineering graticule
   ctx.strokeStyle = 'rgba(56, 189, 248, 0.14)';
   ctx.lineWidth = 1;
   for (let lon = -180; lon <= 180; lon += 30) {
@@ -100,27 +103,21 @@ function createProceduralEarthTexture(maxAniso: number): THREE.CanvasTexture {
   }
 
   const continents: Array<Array<[number, number]>> = [
-    // North America
     [
       [-168, 66], [-140, 70], [-95, 68], [-65, 60], [-56, 48], [-76, 36],
       [-82, 25], [-98, 22], [-90, 14], [-80, 9], [-105, 19], [-118, 32],
       [-125, 48], [-152, 60],
     ],
-    // Greenland
     [[-52, 60], [-42, 60], [-20, 72], [-28, 82], [-58, 78]],
-    // South America
     [
       [-78, 9], [-62, 11], [-35, -6], [-38, -22], [-55, -36],
       [-68, -54], [-75, -45], [-72, -18], [-81, -4],
     ],
-    // Europe
     [
       [-10, 36], [5, 43], [16, 40], [28, 41], [42, 48], [60, 68],
       [28, 71], [6, 62], [-8, 52],
     ],
-    // Svalbard
     [[11, 77], [24, 77], [26, 80], [13, 80]],
-    // Africa
     [
       [-16, 15], [-6, 35], [11, 37], [32, 31], [43, 12], [51, 10],
       [40, -12], [32, -26], [19, -35], [12, -16], [8, 4], [-10, 5],
@@ -132,13 +129,9 @@ function createProceduralEarthTexture(maxAniso: number): THREE.CanvasTexture {
       [85, 20], [80, 13], [77.5, 8], [74, 15], [72, 21], [68, 23],
       [66, 25], [52, 26], [36, 32],
     ],
-    // Sri Lanka
     [[79.7, 9.5], [81.8, 7.5], [80.5, 6.0], [79.8, 7.2]],
-    // Borneo / Brunei region
     [[109, 1], [115, 5], [119, 5], [118, -3], [111, -3]],
-    // Australia
     [[114, -22], [130, -12], [143, -12], [153, -28], [148, -38], [132, -33], [115, -34]],
-    // Antarctica
     [[-180, -72], [-120, -74], [-60, -68], [0, -71], [70, -68], [140, -70], [180, -72], [180, -90], [-180, -90]],
   ];
 
@@ -162,11 +155,10 @@ function createProceduralEarthTexture(maxAniso: number): THREE.CanvasTexture {
     if (i === continents.length - 1) {
       drawPoly(poly, '#cbd5e1', '#94a3b8');
     } else {
-      drawPoly(poly, '#1a4259', '#38bdf866');
+      drawPoly(poly, '#1d4d63', '#38bdf877');
     }
   });
 
-  // Polar ice tint
   const polarGrad = ctx.createLinearGradient(0, 0, 0, 44);
   polarGrad.addColorStop(0, 'rgba(226, 232, 240, 0.72)');
   polarGrad.addColorStop(1, 'rgba(226, 232, 240, 0)');
@@ -180,8 +172,64 @@ function createProceduralEarthTexture(maxAniso: number): THREE.CanvasTexture {
 }
 
 /**
- * Generates a crisp high-contrast procedural callsign sprite texture for ISTRAC stations.
+ * Generates procedural Night-Side City Lights texture for Day/Night Terminator Shading.
  */
+function createProceduralNightLightsTexture(maxAniso: number): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#030816';
+  ctx.fillRect(0, 0, 1024, 512);
+
+  // Major metropolitan & orbital-track night light hubs [lon, lat, radius]
+  const hubs: Array<[number, number, number]> = [
+    [77.5, 13.0, 11], // Bengaluru
+    [72.8, 19.0, 12], // Mumbai
+    [77.2, 28.6, 13], // Delhi NCR
+    [80.2, 13.0, 10], // Chennai
+    [88.3, 22.5, 11], // Kolkata
+    [78.4, 17.4, 10], // Hyderabad
+    [80.9, 26.8, 9],  // Lucknow
+    [55.3, 25.2, 9],  // Dubai
+    [103.8, 1.3, 10], // Singapore
+    [114.9, 4.9, 7],  // Brunei
+    [57.5, -20.2, 6], // Mauritius
+    [121.4, 31.2, 13], // Shanghai
+    [116.4, 39.9, 12], // Beijing
+    [139.7, 35.7, 13], // Tokyo
+    [2.3, 48.8, 13],  // Paris
+    [-0.1, 51.5, 12], // London
+    [13.4, 52.5, 11], // Berlin
+    [37.6, 55.7, 11], // Moscow
+    [31.2, 30.0, 10], // Cairo
+    [-74.0, 40.7, 14], // New York
+    [-87.6, 41.8, 11], // Chicago
+    [-118.2, 34.0, 12], // Los Angeles
+    [-46.6, -23.5, 11], // Sao Paulo
+    [151.2, -33.8, 9],  // Sydney
+  ];
+
+  hubs.forEach(([lon, lat, r]) => {
+    const cx = ((lon + 180) / 360) * 1024;
+    const cy = ((90 - lat) / 180) * 512;
+    const grad = ctx.createRadialGradient(cx, cy, 0.5, cx, cy, r * 1.4);
+    grad.addColorStop(0, 'rgba(254, 240, 138, 0.95)');
+    grad.addColorStop(0.35, 'rgba(245, 158, 11, 0.65)');
+    grad.addColorStop(1, 'rgba(245, 158, 11, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 1.4, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+
 function createStationSprite(code: string, isPrimary: boolean): {
   sprite: THREE.Sprite;
   texture: THREE.CanvasTexture;
@@ -192,7 +240,7 @@ function createStationSprite(code: string, isPrimary: boolean): {
   canvas.height = 48;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = isPrimary ? 'rgba(6, 78, 59, 0.88)' : 'rgba(11, 18, 34, 0.86)';
+  ctx.fillStyle = isPrimary ? 'rgba(6, 78, 59, 0.9)' : 'rgba(11, 18, 34, 0.88)';
   ctx.strokeStyle = isPrimary ? '#34d399' : '#fbbf24';
   ctx.lineWidth = 3;
   ctx.beginPath();
@@ -218,6 +266,25 @@ function createStationSprite(code: string, isPrimary: boolean): {
   return { sprite, texture, material };
 }
 
+/**
+ * Helper to construct a sleek composite 3D vector arrow (shaft + cone) pointing along +Y.
+ */
+function createVectorArrow(colorHex: number, length: number): {
+  group: THREE.Group;
+  disposables: Array<THREE.BufferGeometry | THREE.Material>;
+} {
+  const group = new THREE.Group();
+  const mat = new THREE.MeshBasicMaterial({ color: colorHex });
+  const shaftLen = length * 0.78;
+  const headLen = length * 0.22;
+  const shaftGeo = new THREE.CylinderGeometry(0.014, 0.014, shaftLen, 10);
+  shaftGeo.translate(0, shaftLen / 2, 0);
+  const headGeo = new THREE.ConeGeometry(0.042, headLen, 12);
+  headGeo.translate(0, shaftLen + headLen / 2, 0);
+  group.add(new THREE.Mesh(shaftGeo, mat), new THREE.Mesh(headGeo, mat));
+  return { group, disposables: [mat, shaftGeo, headGeo] };
+}
+
 interface StationVisualEntry {
   id: string;
   code: string;
@@ -229,6 +296,11 @@ interface StationVisualEntry {
 }
 
 const SPEED_PRESETS: Array<1 | 10 | 60> = [1, 10, 60];
+const CAMERA_MODES: Array<{ id: OrbitalCameraMode; label: string }> = [
+  { id: 'overview', label: 'Orbital Overview' },
+  { id: 'bus-closeup', label: 'Bus Close-Up' },
+  { id: 'istrac-horizon', label: 'ISTRAC Horizon' },
+];
 
 export const OrbitalViewport3D: React.FC<OrbitalViewport3DProps> = ({
   mission,
@@ -242,7 +314,9 @@ export const OrbitalViewport3D: React.FC<OrbitalViewport3DProps> = ({
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [playing, setPlaying] = useState(true);
   const [internalSpeed, setInternalSpeed] = useState<1 | 10 | 60>(10);
-  const [showGroundTrack, setShowGroundTrack] = useState(true);
+  const [cameraMode, setCameraMode] = useState<OrbitalCameraMode>('overview');
+  const [showSwathRibbon, setShowSwathRibbon] = useState(true);
+  const [showVectors, setShowVectors] = useState(true);
   const [showCones, setShowCones] = useState(true);
   const [dockCollapsed, setDockCollapsed] = useState(false);
 
@@ -256,7 +330,9 @@ export const OrbitalViewport3D: React.FC<OrbitalViewport3DProps> = ({
     mission,
     playing,
     activeSpeed,
-    showGroundTrack,
+    cameraMode,
+    showSwathRibbon,
+    showVectors,
     showCones,
     externalElapsedMinutes,
     onTelemetryTick,
@@ -265,7 +341,9 @@ export const OrbitalViewport3D: React.FC<OrbitalViewport3DProps> = ({
     mission,
     playing,
     activeSpeed,
-    showGroundTrack,
+    cameraMode,
+    showSwathRibbon,
+    showVectors,
     showCones,
     externalElapsedMinutes,
     onTelemetryTick,
@@ -274,7 +352,7 @@ export const OrbitalViewport3D: React.FC<OrbitalViewport3DProps> = ({
   const apiRef = useRef<{
     rebuildOrbitDecorations?: () => void;
     updateSatScale?: () => void;
-    resetCamera?: () => void;
+    applyCameraMode?: (mode: OrbitalCameraMode) => void;
     setSimMinute?: (min: number) => void;
   }>({});
 
@@ -288,9 +366,8 @@ export const OrbitalViewport3D: React.FC<OrbitalViewport3DProps> = ({
 
     const width = container.clientWidth || 820;
     const height = container.clientHeight || 520;
-    const camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 160);
+    const camera = new THREE.PerspectiveCamera(40, width / height, 0.05, 160);
 
-    // Position camera facing Indian Subcontinent / Bengaluru / Indian Ocean
     const defaultCamPos = latLonToVec3(18, 76, 8.6, new THREE.Vector3());
     camera.position.copy(defaultCamPos);
 
@@ -310,15 +387,17 @@ export const OrbitalViewport3D: React.FC<OrbitalViewport3DProps> = ({
     scene.environment = envTex;
     pmrem.dispose();
 
-    const hemi = new THREE.HemisphereLight(0x93c5fd, 0x090d16, 0.72);
+    const hemi = new THREE.HemisphereLight(0x93c5fd, 0x050914, 0.45);
     scene.add(hemi);
 
-    const sunLight = new THREE.DirectionalLight(0xfff7e6, 2.4);
-    sunLight.position.set(11, 5, -9);
+    // Sun Direction (illuminating ~10:30 AM local time over India so terminator cuts across Indian Ocean / Asia)
+    const sunDirection = new THREE.Vector3(10.5, 4.2, -8.2).normalize();
+    const sunLight = new THREE.DirectionalLight(0xfff7e6, 2.5);
+    sunLight.position.copy(sunDirection).multiplyScalar(18);
     scene.add(sunLight);
 
-    const rimLight = new THREE.DirectionalLight(0x06b6d4, 0.85);
-    rimLight.position.set(-10, -4, 10);
+    const rimLight = new THREE.DirectionalLight(0x0ea5e9, 0.55);
+    rimLight.position.copy(sunDirection).multiplyScalar(-14);
     scene.add(rimLight);
 
     // Starfield
@@ -342,27 +421,65 @@ export const OrbitalViewport3D: React.FC<OrbitalViewport3DProps> = ({
     const EARTH_R = 2.6;
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
     const earthTex = createProceduralEarthTexture(maxAniso);
+    const nightTex = createProceduralNightLightsTexture(maxAniso);
 
     const earthGroup = new THREE.Group();
     scene.add(earthGroup);
 
-    const earthMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(EARTH_R, 64, 48),
-      new THREE.MeshStandardMaterial({
-        map: earthTex,
-        roughness: 0.7,
-        metalness: 0.08,
-      })
-    );
+    // PBR Earth Material extended via onBeforeCompile for Day/Night Terminator & Night City Lights
+    const earthMat = new THREE.MeshStandardMaterial({
+      map: earthTex,
+      roughness: 0.72,
+      metalness: 0.08,
+    });
+    earthMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uSunDir = { value: sunDirection.clone() };
+      shader.uniforms.uNightMap = { value: nightTex };
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+           varying vec3 vWorldNormalTerm;
+           varying vec2 vTermUv;`
+        )
+        .replace(
+          '#include <beginnormal_vertex>',
+          `#include <beginnormal_vertex>
+           vWorldNormalTerm = normalize(mat3(modelMatrix) * objectNormal);
+           vTermUv = uv;`
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+           uniform vec3 uSunDir;
+           uniform sampler2D uNightMap;
+           varying vec3 vWorldNormalTerm;
+           varying vec2 vTermUv;`
+        )
+        .replace(
+          '#include <dithering_fragment>',
+          `float ndl = dot(normalize(vWorldNormalTerm), normalize(uSunDir));
+           float dayFactor = smoothstep(-0.14, 0.18, ndl);
+           float twilight = exp(-pow(ndl * 7.5, 2.0));
+           vec3 nightCol = texture2D(uNightMap, vTermUv).rgb;
+           vec3 nightLit = nightCol * 1.65 + vec3(0.015, 0.03, 0.065);
+           gl_FragColor.rgb = mix(nightLit, gl_FragColor.rgb, dayFactor);
+           gl_FragColor.rgb += vec3(0.22, 0.42, 0.65) * twilight * 0.24;
+           #include <dithering_fragment>`
+        );
+    };
+
+    const earthMesh = new THREE.Mesh(new THREE.SphereGeometry(EARTH_R, 64, 48), earthMat);
     earthGroup.add(earthMesh);
 
-    // Luminous blue Earth atmospheric rim halo
+    // Atmospheric rim shell
     const atmosMesh = new THREE.Mesh(
       new THREE.SphereGeometry(EARTH_R * 1.032, 48, 36),
       new THREE.MeshBasicMaterial({
         color: 0x38bdf8,
         transparent: true,
-        opacity: 0.16,
+        opacity: 0.15,
         side: THREE.BackSide,
         depthWrite: false,
       })
@@ -372,36 +489,53 @@ export const OrbitalViewport3D: React.FC<OrbitalViewport3DProps> = ({
     const decorGroup = new THREE.Group();
     earthGroup.add(decorGroup);
 
-    // Composite 3D CubeSat marker with gold-cell GaAs wings + nadir sensor swath
+    // =========================================================================
+    // COMPOSITE 3D CUBESAT WITH ARTICULATING GOLD SOLAR WINGS + SPADEX TARGET
+    // =========================================================================
     const satGroup = new THREE.Group();
     const satModelGroup = new THREE.Group();
-    const satBodyMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.86, roughness: 0.22 });
+    const satBodyMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.88, roughness: 0.22 });
+    const satRailMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.92, roughness: 0.18 });
     const satWingMat = new THREE.MeshStandardMaterial({
       color: 0xf59e0b,
-      metalness: 0.62,
-      roughness: 0.18,
+      metalness: 0.65,
+      roughness: 0.16,
       emissive: 0xb45309,
-      emissiveIntensity: 0.32,
+      emissiveIntensity: 0.3,
     });
-    const satDishMat = new THREE.MeshStandardMaterial({ color: 0x22d3ee, metalness: 0.7, roughness: 0.25 });
+    const satLensMat = new THREE.MeshStandardMaterial({ color: 0x22d3ee, metalness: 0.75, roughness: 0.18 });
 
-    const satBody = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.2, 0.12), satBodyMat);
-    const satWingL = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.13, 0.018), satWingMat);
-    satWingL.position.set(-0.23, 0, 0);
-    const satWingR = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.13, 0.018), satWingMat);
-    satWingR.position.set(0.23, 0, 0);
-    const satAntenna = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.04, 12), satDishMat);
-    satAntenna.position.set(0, -0.11, 0);
-    satModelGroup.add(satBody, satWingL, satWingR, satAntenna);
+    const satBody = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.21, 0.13), satBodyMat);
+    const satCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.056, 0.035, 16), satRailMat);
+    satCollar.position.set(0, 0.115, 0);
+    const satLens = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.042, 16), satLensMat);
+    satLens.position.set(0, -0.115, 0);
+
+    // Articulating Solar Wing Pivots (Left & Right)
+    const wingPivotL = new THREE.Group();
+    wingPivotL.position.set(-0.07, 0, 0);
+    const satWingL = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.135, 0.016), satWingMat);
+    satWingL.position.set(-0.17, 0, 0);
+    const wingHingeL = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.14, 8), satRailMat);
+    wingPivotL.add(satWingL, wingHingeL);
+
+    const wingPivotR = new THREE.Group();
+    wingPivotR.position.set(0.07, 0, 0);
+    const satWingR = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.135, 0.016), satWingMat);
+    satWingR.position.set(0.17, 0, 0);
+    const wingHingeR = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.14, 8), satRailMat);
+    wingPivotR.add(satWingR, wingHingeR);
+
+    satModelGroup.add(satBody, satCollar, satLens, wingPivotL, wingPivotR);
     satGroup.add(satModelGroup);
 
     // Nadir optical swath cone
-    const swathGeo = new THREE.ConeGeometry(0.22, 0.62, 20, 1, true);
-    swathGeo.translate(0, -0.31, 0);
+    const swathGeo = new THREE.ConeGeometry(0.22, 0.6, 20, 1, true);
+    swathGeo.translate(0, -0.3, 0);
     const swathMat = new THREE.MeshBasicMaterial({
       color: 0x22d3ee,
       transparent: true,
-      opacity: 0.2,
+      opacity: 0.19,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
@@ -409,17 +543,61 @@ export const OrbitalViewport3D: React.FC<OrbitalViewport3DProps> = ({
     satGroup.add(nadirCone);
     earthGroup.add(satGroup);
 
-    // Live RF lock beam line between Satellite and active ISTRAC station
+    // BAS-1 / SpaDeX Bharatiya Docking System Target Co-Orbiting Module
+    const spadexGroup = new THREE.Group();
+    const basCore = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.24, 18), satBodyMat);
+    basCore.rotation.z = Math.PI / 2;
+    const bdsRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.056, 0.012, 10, 20),
+      new THREE.MeshStandardMaterial({ color: 0xfbbf24, metalness: 0.9, roughness: 0.18 })
+    );
+    bdsRing.position.set(-0.125, 0, 0);
+    bdsRing.rotation.y = Math.PI / 2;
+    const basPanelTop = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.28, 0.014), satWingMat);
+    basPanelTop.position.set(0.02, 0.17, 0);
+    const basPanelBot = basPanelTop.clone();
+    basPanelBot.position.set(0.02, -0.17, 0);
+    spadexGroup.add(basCore, bdsRing, basPanelTop, basPanelBot);
+    spadexGroup.visible = false;
+    earthGroup.add(spadexGroup);
+
+    // Lidar Alignment Beam between Chaser CubeSat and BAS-1 / SpaDeX Target
+    const lidarGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
+    const lidarMat = new THREE.LineBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.95 });
+    const lidarBeam = new THREE.Line(lidarGeo, lidarMat);
+    lidarBeam.visible = false;
+    earthGroup.add(lidarBeam);
+
+    // Sun-Vector (Gold) & Nadir-Pointing (Cyan) Gimbal Arrows anchored to Sat position
+    const vectorsGroup = new THREE.Group();
+    const sunArrow = createVectorArrow(0xfbbf24, 0.65);
+    const nadirArrow = createVectorArrow(0x22d3ee, 0.56);
+    vectorsGroup.add(sunArrow.group, nadirArrow.group);
+    earthGroup.add(vectorsGroup);
+
+    // Live RF Lock Beam + Animated Uplink / Downlink Data Burst Pulses
     const linkGeo = new THREE.BufferGeometry().setFromPoints([
       new THREE.Vector3(),
       new THREE.Vector3(),
     ]);
-    const linkMat = new THREE.LineBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.98 });
+    const linkMat = new THREE.LineBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.95 });
     const linkLine = new THREE.Line(linkGeo, linkMat);
     linkLine.visible = false;
     earthGroup.add(linkLine);
 
-    let groundTrackLine: THREE.Line | null = null;
+    const pulseGeo = new THREE.SphereGeometry(0.032, 10, 10);
+    const downlinkPulseMat = new THREE.MeshBasicMaterial({ color: 0x34d399 });
+    const uplinkPulseMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
+    const rfPulses: Array<{ mesh: THREE.Mesh; direction: 'down' | 'up'; phaseOffset: number }> = [];
+    for (let i = 0; i < 6; i++) {
+      const dir = i < 3 ? 'down' : 'up';
+      const mesh = new THREE.Mesh(pulseGeo, dir === 'down' ? downlinkPulseMat : uplinkPulseMat);
+      mesh.visible = false;
+      earthGroup.add(mesh);
+      rfPulses.push({ mesh, direction: dir, phaseOffset: (i % 3) / 3 });
+    }
+
+    let swathRibbonMesh: THREE.Mesh | null = null;
     const stationVisuals: StationVisualEntry[] = [];
     const disposableDecor: Array<THREE.BufferGeometry | THREE.Material | THREE.Texture> = [];
 
@@ -430,7 +608,7 @@ export const OrbitalViewport3D: React.FC<OrbitalViewport3DProps> = ({
 
     function updateSatScale() {
       const ff = stateRef.current.mission.formFactor;
-      const scale = ff === '12U' ? 1.32 : ff === '6U' ? 1.12 : ff === '3U' ? 0.96 : 0.82;
+      const scale = ff === '12U' ? 1.3 : ff === '6U' ? 1.12 : ff === '3U' ? 0.96 : 0.82;
       satModelGroup.scale.setScalar(scale);
     }
 
@@ -441,6 +619,7 @@ export const OrbitalViewport3D: React.FC<OrbitalViewport3DProps> = ({
       disposableDecor.forEach((d) => d.dispose());
       disposableDecor.length = 0;
       stationVisuals.length = 0;
+      swathRibbonMesh = null;
 
       const m = stateRef.current.mission;
       const metrics = computeOrbitMetrics(m);
@@ -459,21 +638,72 @@ export const OrbitalViewport3D: React.FC<OrbitalViewport3DProps> = ({
       disposableDecor.push(orbitGeo, orbitMat);
       decorGroup.add(new THREE.Line(orbitGeo, orbitMat));
 
-      // 2. Ground Track Curve (2.5 orbits)
+      // 2. Ground Track Centerline + Live Ground-Track Swath Ribbon
+      const gtSteps = 260;
+      const gtDuration = metrics.periodMinutes * 1.85;
       const trackPts: THREE.Vector3[] = [];
-      const gtDuration = metrics.periodMinutes * 2.5;
-      const gtSteps = 320;
+      const ribbonPositions: number[] = [];
+      const ribbonIndices: number[] = [];
+      const halfSwathAngle = Math.min(0.065, Math.max(0.028, (metrics.swathFootprintKm / EARTH_RADIUS_KM) * 1.35));
+
+      const pCur = new THREE.Vector3();
+      const pNext = new THREE.Vector3();
+      const tang = new THREE.Vector3();
+      const norm = new THREE.Vector3();
+      const side = new THREE.Vector3();
+      const leftPt = new THREE.Vector3();
+      const rightPt = new THREE.Vector3();
+
       for (let i = 0; i <= gtSteps; i++) {
         const t = (i / gtSteps) * gtDuration;
         const sub = propagateSubSatellitePoint(m, t);
-        trackPts.push(latLonToVec3(sub.lat, sub.lon, EARTH_R * 1.008, new THREE.Vector3()));
+        const subNext = propagateSubSatellitePoint(m, t + 0.35);
+        latLonToVec3(sub.lat, sub.lon, EARTH_R * 1.008, pCur);
+        latLonToVec3(subNext.lat, subNext.lon, EARTH_R * 1.008, pNext);
+        trackPts.push(pCur.clone());
+
+        norm.copy(pCur).normalize();
+        tang.subVectors(pNext, pCur).normalize();
+        side.crossVectors(tang, norm).normalize();
+
+        leftPt
+          .copy(norm)
+          .addScaledVector(side, halfSwathAngle)
+          .normalize()
+          .multiplyScalar(EARTH_R * 1.007);
+        rightPt
+          .copy(norm)
+          .addScaledVector(side, -halfSwathAngle)
+          .normalize()
+          .multiplyScalar(EARTH_R * 1.007);
+
+        ribbonPositions.push(leftPt.x, leftPt.y, leftPt.z, rightPt.x, rightPt.y, rightPt.z);
+        if (i < gtSteps) {
+          const base = i * 2;
+          ribbonIndices.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
+        }
       }
+
       const gtGeo = new THREE.BufferGeometry().setFromPoints(trackPts);
-      const gtMat = new THREE.LineBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.65 });
+      const gtMat = new THREE.LineBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.72 });
       disposableDecor.push(gtGeo, gtMat);
-      groundTrackLine = new THREE.Line(gtGeo, gtMat);
-      groundTrackLine.visible = stateRef.current.showGroundTrack;
-      decorGroup.add(groundTrackLine);
+      decorGroup.add(new THREE.Line(gtGeo, gtMat));
+
+      const ribbonGeo = new THREE.BufferGeometry();
+      ribbonGeo.setAttribute('position', new THREE.Float32BufferAttribute(ribbonPositions, 3));
+      ribbonGeo.setIndex(ribbonIndices);
+      ribbonGeo.computeVertexNormals();
+      const ribbonMat = new THREE.MeshBasicMaterial({
+        color: 0x06b6d4,
+        transparent: true,
+        opacity: 0.22,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      disposableDecor.push(ribbonGeo, ribbonMat);
+      swathRibbonMesh = new THREE.Mesh(ribbonGeo, ribbonMat);
+      swathRibbonMesh.visible = stateRef.current.showSwathRibbon;
+      decorGroup.add(swathRibbonMesh);
 
       // 3. Observation Target Regions
       const ringGeo = new THREE.RingGeometry(0.1, 0.135, 28);
@@ -497,10 +727,8 @@ export const OrbitalViewport3D: React.FC<OrbitalViewport3DProps> = ({
       // 4. ISTRAC Ground Stations with Live Communication Beam Cones & Callsign Sprites
       const gsSphereGeo = new THREE.SphereGeometry(0.052, 14, 14);
       const gsHaloGeo = new THREE.RingGeometry(0.08, 0.12, 24);
-      // Inverted RF cone: apex at ground station (y = 0), wide reception aperture at orbit altitude
       const coneHeight = Math.max(0.55, orbitR - EARTH_R + 0.14);
       const gsConeGeo = new THREE.ConeGeometry(0.46, coneHeight, 24, 1, true);
-      // Flip so tip is at origin and mouth opens along +Y
       gsConeGeo.rotateX(Math.PI);
       gsConeGeo.translate(0, coneHeight / 2, 0);
       disposableDecor.push(gsSphereGeo, gsHaloGeo, gsConeGeo);
@@ -524,7 +752,7 @@ export const OrbitalViewport3D: React.FC<OrbitalViewport3DProps> = ({
           const coneMat = new THREE.MeshBasicMaterial({
             color: isBlr ? 0x06b6d4 : 0xf59e0b,
             transparent: true,
-            opacity: 0.1,
+            opacity: 0.09,
             side: THREE.DoubleSide,
             depthWrite: false,
           });
@@ -566,14 +794,49 @@ export const OrbitalViewport3D: React.FC<OrbitalViewport3DProps> = ({
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = !isSoftwareGl;
     controls.dampingFactor = 0.06;
-    controls.minDistance = 4.2;
+    controls.minDistance = 0.75;
     controls.maxDistance = 17;
+
+    // Camera transition state (yields immediately when user manually drags in Overview/Horizon)
+    let transitionActive = false;
+    const desiredCamPos = defaultCamPos.clone();
+    const desiredTarget = new THREE.Vector3(0, 0, 0);
+
+    controls.addEventListener('start', () => {
+      if (stateRef.current.cameraMode !== 'bus-closeup') {
+        transitionActive = false;
+      }
+    });
+
+    function applyCameraMode(mode: OrbitalCameraMode) {
+      if (mode === 'overview') {
+        desiredCamPos.copy(defaultCamPos);
+        desiredTarget.set(0, 0, 0);
+        transitionActive = true;
+      } else if (mode === 'istrac-horizon') {
+        // Position camera just above Bengaluru Peenya (13.03°N, 77.51°E) gazing up along orbital horizon
+        const blrSurface = latLonToVec3(13.034, 77.512, EARTH_R * 1.12, new THREE.Vector3());
+        const blrUp = blrSurface.clone().normalize();
+        const horizonLook = latLonToVec3(26.0, 82.0, EARTH_R * 1.48, new THREE.Vector3());
+        desiredCamPos.copy(blrSurface).addScaledVector(blrUp, 0.35);
+        desiredTarget.copy(horizonLook);
+        transitionActive = true;
+      } else {
+        transitionActive = true;
+      }
+    }
 
     // Pre-allocated vectors for zero-GC render loop
     const _satVec = new THREE.Vector3();
+    const _satNextVec = new THREE.Vector3();
+    const _satForward = new THREE.Vector3();
     const _gsVec = new THREE.Vector3();
     const _nadirDir = new THREE.Vector3();
     const _downAxis = new THREE.Vector3(0, -1, 0);
+    const _upAxis = new THREE.Vector3(0, 1, 0);
+    const _closeOffset = new THREE.Vector3();
+    const _pulsePos = new THREE.Vector3();
+    const _spadexPos = new THREE.Vector3();
 
     let simMinutes = 0;
     let lastTime = performance.now();
@@ -609,22 +872,58 @@ export const OrbitalViewport3D: React.FC<OrbitalViewport3DProps> = ({
       if (typeof s.externalElapsedMinutes === 'number') {
         simMinutes = s.externalElapsedMinutes;
       } else if (s.playing) {
-        // 1x = 0.16 sim min/s (smooth real-time view), 10x = 1.6 sim min/s, 60x = 9.6 sim min/s
         simMinutes = (simMinutes + dt * (s.activeSpeed * 0.16)) % 1440;
       }
 
-      if (groundTrackLine) {
-        groundTrackLine.visible = s.showGroundTrack;
+      if (swathRibbonMesh) {
+        swathRibbonMesh.visible = s.showSwathRibbon;
       }
 
       const sub = propagateSubSatellitePoint(s.mission, simMinutes);
+      const subAhead = propagateSubSatellitePoint(s.mission, simMinutes + 0.15);
       const orbitR = getSatOrbitRadius(s.mission);
       latLonToVec3(sub.lat, sub.lon, orbitR, _satVec);
+      latLonToVec3(subAhead.lat, subAhead.lon, orbitR, _satNextVec);
       satGroup.position.copy(_satVec);
 
-      // Orient nadir sensor toward Earth center
+      // Orient spacecraft nadir sensor toward Earth center
       _nadirDir.copy(_satVec).negate().normalize();
       satGroup.quaternion.setFromUnitVectors(_downAxis, _nadirDir);
+
+      // Articulate Gold GaAs Solar Wings smoothly to track the Sun vector
+      const sunAngleRad = Math.atan2(sunDirection.y, sunDirection.x) + (sub.phaseDeg * Math.PI) / 180;
+      const wingTilt = Math.sin(sunAngleRad) * 0.72;
+      wingPivotL.rotation.x = THREE.MathUtils.damp(wingPivotL.rotation.x, wingTilt, 5, dt);
+      wingPivotR.rotation.x = THREE.MathUtils.damp(wingPivotR.rotation.x, wingTilt, 5, dt);
+
+      // Update Sun-Vector (Gold) & Nadir-Pointing (Cyan) Gimbal Arrows
+      vectorsGroup.visible = s.showVectors;
+      vectorsGroup.position.copy(_satVec);
+      sunArrow.group.quaternion.setFromUnitVectors(_upAxis, sunDirection);
+      nadirArrow.group.quaternion.setFromUnitVectors(_upAxis, _nadirDir);
+
+      // BAS-1 / SpaDeX Bharatiya Docking System Proximity Rendezvous Visual
+      const isSpadex = s.mission.orbit.launchProfile === 'bas-spadex';
+      let spadexRangeM: number | null = null;
+      if (isSpadex) {
+        _satForward.subVectors(_satNextVec, _satVec).normalize();
+        const proxOsc = 0.5 + 0.5 * Math.sin(now * 0.0008); // 0..1 approach cycle
+        spadexRangeM = Number((3.2 + proxOsc * 11.8).toFixed(1));
+        const visualSep = 0.32 + proxOsc * 0.22;
+        _spadexPos.copy(_satVec).addScaledVector(_satForward, visualSep);
+        spadexGroup.position.copy(_spadexPos);
+        spadexGroup.lookAt(_satVec);
+        spadexGroup.visible = true;
+
+        const lidarAttr = lidarBeam.geometry.getAttribute('position') as THREE.BufferAttribute;
+        lidarAttr.setXYZ(0, _satVec.x, _satVec.y, _satVec.z);
+        lidarAttr.setXYZ(1, _spadexPos.x, _spadexPos.y, _spadexPos.z);
+        lidarAttr.needsUpdate = true;
+        lidarBeam.visible = true;
+      } else {
+        spadexGroup.visible = false;
+        lidarBeam.visible = false;
+      }
 
       // Evaluate ISTRAC station Line-of-Sight & illuminate active communication cone
       let activeStationId: string | null = null;
@@ -656,7 +955,6 @@ export const OrbitalViewport3D: React.FC<OrbitalViewport3DProps> = ({
         }
       }
 
-      // Light up active ISTRAC cone in vibrant emerald, standby others subtly
       for (const sv of stationVisuals) {
         sv.coneMesh.visible = s.showCones;
         const isActive = sv.id === activeStationId;
@@ -682,8 +980,51 @@ export const OrbitalViewport3D: React.FC<OrbitalViewport3DProps> = ({
         posAttr.setXYZ(1, _gsVec.x, _gsVec.y, _gsVec.z);
         posAttr.needsUpdate = true;
         linkLine.visible = true;
+
+        // Animate bidirectional RF Uplink (amber) & Downlink (emerald) data bursts
+        const burstCycle = (now * 0.00095) % 1;
+        for (const p of rfPulses) {
+          const t = (burstCycle + p.phaseOffset) % 1;
+          if (p.direction === 'down') {
+            _pulsePos.lerpVectors(_satVec, _gsVec, t);
+          } else {
+            _pulsePos.lerpVectors(_gsVec, _satVec, t);
+          }
+          p.mesh.position.copy(_pulsePos);
+          p.mesh.visible = true;
+        }
       } else {
         linkLine.visible = false;
+        for (const p of rfPulses) {
+          p.mesh.visible = false;
+        }
+      }
+
+      // Smooth Camera Mode Tracking & Transitions
+      if (s.cameraMode === 'bus-closeup') {
+        _closeOffset.copy(_satVec).normalize().multiplyScalar(0.95);
+        _closeOffset.y += 0.35;
+        desiredCamPos.copy(_satVec).add(_closeOffset);
+        desiredTarget.copy(_satVec);
+        camera.position.x = THREE.MathUtils.damp(camera.position.x, desiredCamPos.x, 5.5, dt);
+        camera.position.y = THREE.MathUtils.damp(camera.position.y, desiredCamPos.y, 5.5, dt);
+        camera.position.z = THREE.MathUtils.damp(camera.position.z, desiredCamPos.z, 5.5, dt);
+        controls.target.x = THREE.MathUtils.damp(controls.target.x, desiredTarget.x, 7, dt);
+        controls.target.y = THREE.MathUtils.damp(controls.target.y, desiredTarget.y, 7, dt);
+        controls.target.z = THREE.MathUtils.damp(controls.target.z, desiredTarget.z, 7, dt);
+      } else if (transitionActive) {
+        camera.position.x = THREE.MathUtils.damp(camera.position.x, desiredCamPos.x, 5.5, dt);
+        camera.position.y = THREE.MathUtils.damp(camera.position.y, desiredCamPos.y, 5.5, dt);
+        camera.position.z = THREE.MathUtils.damp(camera.position.z, desiredCamPos.z, 5.5, dt);
+        controls.target.x = THREE.MathUtils.damp(controls.target.x, desiredTarget.x, 5.5, dt);
+        controls.target.y = THREE.MathUtils.damp(controls.target.y, desiredTarget.y, 5.5, dt);
+        controls.target.z = THREE.MathUtils.damp(controls.target.z, desiredTarget.z, 5.5, dt);
+        if (
+          camera.position.distanceTo(desiredCamPos) < 0.04 &&
+          controls.target.distanceTo(desiredTarget) < 0.04
+        ) {
+          transitionActive = false;
+        }
       }
 
       controls.update();
@@ -755,6 +1096,8 @@ export const OrbitalViewport3D: React.FC<OrbitalViewport3DProps> = ({
           linkMarginDb,
           instantSolarW,
           instantLoadW,
+          solarWingAngleDeg: Number(((wingPivotL.rotation.x * 180) / Math.PI).toFixed(1)),
+          spadexRangeM,
         });
       }
 
@@ -779,11 +1122,7 @@ export const OrbitalViewport3D: React.FC<OrbitalViewport3DProps> = ({
     apiRef.current = {
       rebuildOrbitDecorations,
       updateSatScale,
-      resetCamera: () => {
-        camera.position.copy(defaultCamPos);
-        controls.target.set(0, 0, 0);
-        controls.update();
-      },
+      applyCameraMode,
       setSimMinute: (min: number) => {
         simMinutes = Math.max(0, Math.min(1440, min));
       },
@@ -800,15 +1139,25 @@ export const OrbitalViewport3D: React.FC<OrbitalViewport3DProps> = ({
       resizeObserver.disconnect();
       controls.dispose();
       disposableDecor.forEach((d) => d.dispose());
+      sunArrow.disposables.forEach((d) => d.dispose());
+      nadirArrow.disposables.forEach((d) => d.dispose());
       earthTex.dispose();
+      nightTex.dispose();
+      earthMat.dispose();
       envTex.dispose();
       starGeo.dispose();
       starMat.dispose();
       linkGeo.dispose();
       linkMat.dispose();
+      lidarGeo.dispose();
+      lidarMat.dispose();
+      pulseGeo.dispose();
+      downlinkPulseMat.dispose();
+      uplinkPulseMat.dispose();
       satBodyMat.dispose();
+      satRailMat.dispose();
       satWingMat.dispose();
-      satDishMat.dispose();
+      satLensMat.dispose();
       swathGeo.dispose();
       swathMat.dispose();
       renderer.dispose();
@@ -839,6 +1188,11 @@ export const OrbitalViewport3D: React.FC<OrbitalViewport3DProps> = ({
     }
   }, [jumpToMinute]);
 
+  const handleCameraModeChange = (mode: OrbitalCameraMode) => {
+    setCameraMode(mode);
+    apiRef.current.applyCameraMode?.(mode);
+  };
+
   const controlledExternally = typeof externalElapsedMinutes === 'number';
 
   return (
@@ -847,51 +1201,68 @@ export const OrbitalViewport3D: React.FC<OrbitalViewport3DProps> = ({
     >
       <div ref={mountRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
 
-      {/* Minimal Top-Left Orbital Legend (no backdrop-filter over WebGL) */}
-      <div className="pointer-events-none absolute top-3.5 left-4 z-10 space-y-1 bg-[#050914]/82 border border-slate-800/80 rounded-lg px-3 py-2">
+      {/* Minimal Top-Left Orbital Legend (Solid translucent surface, zero backdrop-filter over WebGL) */}
+      <div className="pointer-events-none absolute top-3.5 left-4 z-10 space-y-1 bg-[#050914]/86 border border-slate-800/90 rounded-lg px-3 py-2">
         <div className="text-xs font-mono text-cyan-300">
-          {mission.formFactor} · {mission.orbit.altitudeKm} km · {mission.orbit.inclinationDeg.toFixed(1)}° Inclination
+          {mission.formFactor} · {mission.orbit.altitudeKm} km · {mission.orbit.inclinationDeg.toFixed(1)}°
+          {mission.orbit.launchProfile === 'bas-spadex' ? ' · BAS-1 / SpaDeX BDS' : ' · Terminator Shading'}
         </div>
         <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-300">
-          <span className="text-blue-400">— Orbit</span>
-          <span className="text-cyan-300">— Ground Track</span>
-          <span className="text-amber-400">▲ ISTRAC Cone</span>
-          <span className="text-emerald-400">▲ Active Pass Beam</span>
+          <span className="text-amber-300">→ Sun Vector</span>
+          <span className="text-cyan-300">→ Nadir / Swath</span>
+          <span className="text-emerald-400">▲ RF Pass Bursts</span>
         </div>
       </div>
 
       {/* Collapsible Unified Bottom Control Dock */}
-      <div className="absolute bottom-3.5 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center max-w-[95%]">
+      <div className="absolute bottom-3.5 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center max-w-[96%]">
         <button
           type="button"
           onClick={() => setDockCollapsed((c) => !c)}
           className="flex items-center gap-1.5 px-3 py-1 text-[11px] font-medium text-slate-300 bg-[#0b1222] border border-slate-700/80 border-b-0 rounded-t-lg hover:text-cyan-300 transition-colors whitespace-nowrap"
         >
           {dockCollapsed ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-          {dockCollapsed ? 'Show Orbit Controls' : 'Hide Controls'}
+          {dockCollapsed ? 'Show Orbit & Camera Controls' : 'Hide Controls'}
         </button>
 
         {!dockCollapsed && (
-          <div className="flex flex-wrap items-center justify-center gap-2.5 px-3.5 py-2 bg-[#0b1222]/96 border border-slate-700/85 rounded-xl shadow-xl">
+          <div className="flex flex-wrap items-center justify-center gap-2 px-3 py-2 bg-[#0b1222]/96 border border-slate-700/85 rounded-xl shadow-xl">
+            {/* 3-Mode Camera Switcher */}
+            <div className="flex items-center gap-1 p-0.5 bg-[#060a14] border border-slate-800 rounded-lg">
+              {CAMERA_MODES.map((cam) => (
+                <button
+                  key={cam.id}
+                  type="button"
+                  onClick={() => handleCameraModeChange(cam.id)}
+                  className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap ${
+                    cameraMode === cam.id
+                      ? 'bg-blue-500/25 text-blue-100 border border-blue-400/55 font-semibold'
+                      : 'text-slate-400 hover:text-white border border-transparent'
+                  }`}
+                >
+                  {cam.label}
+                </button>
+              ))}
+            </div>
+
             {!controlledExternally && (
               <>
                 <button
                   type="button"
                   onClick={() => setPlaying((p) => !p)}
-                  className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-cyan-500/20 border border-cyan-500/45 text-cyan-200 hover:bg-cyan-500/30 transition-colors whitespace-nowrap"
+                  className="flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-lg bg-cyan-500/20 border border-cyan-500/45 text-cyan-200 hover:bg-cyan-500/30 transition-colors whitespace-nowrap"
                 >
                   {playing ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
                   {playing ? 'Pause' : 'Play'}
                 </button>
 
-                {/* Crisp 1x / 10x / 60x Speed Segmented Control */}
                 <div className="flex items-center gap-1 p-0.5 bg-[#060a14] border border-slate-800 rounded-lg">
                   {SPEED_PRESETS.map((spd) => (
                     <button
                       key={spd}
                       type="button"
                       onClick={() => handleSpeedSelect(spd)}
-                      className={`px-2.5 py-1 text-xs font-mono rounded-md transition-colors whitespace-nowrap ${
+                      className={`px-2 py-1 text-[11px] font-mono rounded-md transition-colors whitespace-nowrap ${
                         activeSpeed === spd
                           ? 'bg-cyan-500/25 text-cyan-200 border border-cyan-400/50 font-semibold'
                           : 'text-slate-400 hover:text-white border border-transparent'
@@ -906,35 +1277,38 @@ export const OrbitalViewport3D: React.FC<OrbitalViewport3DProps> = ({
 
             <button
               type="button"
+              onClick={() => setShowVectors((v) => !v)}
+              className={`px-2 py-1 text-[11px] font-medium rounded-lg border transition-colors whitespace-nowrap ${
+                showVectors
+                  ? 'bg-amber-500/15 border-amber-500/45 text-amber-200'
+                  : 'bg-slate-900 border-slate-700 text-slate-400'
+              }`}
+            >
+              Vectors
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowSwathRibbon((v) => !v)}
+              className={`px-2 py-1 text-[11px] font-medium rounded-lg border transition-colors whitespace-nowrap ${
+                showSwathRibbon
+                  ? 'bg-cyan-500/15 border-cyan-500/45 text-cyan-200'
+                  : 'bg-slate-900 border-slate-700 text-slate-400'
+              }`}
+            >
+              Swath
+            </button>
+
+            <button
+              type="button"
               onClick={() => setShowCones((v) => !v)}
-              className={`px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
+              className={`px-2 py-1 text-[11px] font-medium rounded-lg border transition-colors whitespace-nowrap ${
                 showCones
-                  ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-300'
+                  ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-200'
                   : 'bg-slate-900 border-slate-700 text-slate-400'
               }`}
             >
-              ISTRAC Cones
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowGroundTrack((v) => !v)}
-              className={`px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
-                showGroundTrack
-                  ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-300'
-                  : 'bg-slate-900 border-slate-700 text-slate-400'
-              }`}
-            >
-              Ground Track
-            </button>
-
-            <button
-              type="button"
-              onClick={() => apiRef.current.resetCamera?.()}
-              className="flex items-center gap-1 px-2.5 py-1.5 text-xs text-slate-300 hover:text-cyan-300 rounded-lg hover:bg-slate-800/80 transition-colors whitespace-nowrap"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              India View
+              Cones
             </button>
           </div>
         )}

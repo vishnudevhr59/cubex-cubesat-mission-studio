@@ -1,5 +1,14 @@
 import React, { useState } from 'react';
-import { BookOpen, CheckCircle2, HelpCircle } from 'lucide-react';
+import {
+  BookOpen,
+  CheckCircle2,
+  Compass,
+  Cpu,
+  HelpCircle,
+  Orbit,
+  Radio,
+  ShieldCheck,
+} from 'lucide-react';
 
 interface KnowledgeTopic {
   id: string;
@@ -195,7 +204,137 @@ const TOPICS: KnowledgeTopic[] = [
   },
 ];
 
+const URSC_BUS_STANDARDS = [
+  {
+    bus: '3U CubeSat (URSC / NGeP)',
+    dims: '10 × 10 × 34 cm',
+    mass: '4.0 – 6.0 kg',
+    power: '18 – 28 W (GaAs 3J)',
+    stiffness: 'f₁ ≥ 100 Hz (PSLV/SSLV)',
+    interface: 'P-POD / ISRO Deployer Rails (6061-T6)',
+  },
+  {
+    bus: '6U CubeSat (URSC SmallSat)',
+    dims: '10 × 20 × 34 cm',
+    mass: '8.0 – 12.0 kg',
+    power: '36 – 60 W (Deployable Wings)',
+    stiffness: 'f₁ ≥ 100 Hz · 14 G Quasi-Static',
+    interface: '6U Motorized Deployer · CCSDS TM',
+  },
+  {
+    bus: '12U / IMS-1 MicroSat Class',
+    dims: '20 × 20 × 34 cm',
+    mass: '18.0 – 24.0 kg',
+    power: '75 – 120 W (Articulated GaAs)',
+    stiffness: 'f₁ ≥ 90 Hz · Random 14.1 Grms',
+    interface: 'Separation Ring / 12U Pod · Dual X/S',
+  },
+];
+
+const ISTRAC_STATIONS_SPEC = [
+  {
+    code: 'BLR',
+    station: 'Bengaluru (Peenya - ISTRAC HQ)',
+    coords: '13.03°N, 77.51°E',
+    dish: '11m / 7.2m S+X',
+    gt: '22.5 dB/K (S) · 31.8 dB/K (X)',
+    role: 'Primary MOX Control, TT&C & Payload Reception',
+  },
+  {
+    code: 'LKO',
+    station: 'Lucknow Ground Station',
+    coords: '26.85°N, 80.95°E',
+    dish: '11m S-Band',
+    gt: '21.8 dB/K (S)',
+    role: 'Northern India LEO Ascent & Pass Redundancy',
+  },
+  {
+    code: 'MAU',
+    station: 'Mauritius Tracking Station',
+    coords: '20.24°S, 57.49°E',
+    dish: '11m S/X-Band',
+    gt: '22.0 dB/K (S) · 30.5 dB/K (X)',
+    role: 'Indian Ocean Southern Hemisphere Telemetry',
+  },
+  {
+    code: 'BRU',
+    station: 'Brunei Tracking Station',
+    coords: '4.90°N, 114.94°E',
+    dish: '11m S-Band',
+    gt: '21.5 dB/K (S)',
+    role: 'East-Bound Launch Vehicle & LEO Tracking',
+  },
+  {
+    code: 'SVL',
+    station: 'Svalbard Polar Station (Partner)',
+    coords: '78.23°N, 15.40°E',
+    dish: '13m S/X-Band',
+    gt: '23.4 dB/K (S) · 33.2 dB/K (X)',
+    role: 'High-Latitude SSO Downlink (12–14 passes/day)',
+  },
+];
+
+const LEOS_SENSORS_SPEC = [
+  {
+    sensor: 'LEOS Micro Star Sensor (MSS / NST)',
+    accuracy: '< 15″ (3σ Cross-Boresight) · < 80″ Roll',
+    rate: '5 – 10 Hz Quaternion Output',
+    swap: '0.35 kg · 1.6 W (5V / 3.3V)',
+    notes: 'Lost-in-space catalog matching · Baffle 35° sun exclusion',
+  },
+  {
+    sensor: 'LEOS Digital Fine Sun Sensor (DFSS)',
+    accuracy: '±0.05° (2-Axis Sun Vector)',
+    rate: '10 Hz (I²C / RS-422)',
+    swap: '0.08 kg · 0.25 W',
+    notes: '±64° half-cone FOV · Radiation-hardened CMOS detector',
+  },
+  {
+    sensor: '3-Axis Fluxgate Magnetometer + MTQ',
+    accuracy: '±15 nT Field · 0.2–0.6 A·m² Dipole',
+    rate: '20 Hz B-Dot Control Loop',
+    swap: '0.18 kg · 0.45 W Peak',
+    notes: 'Post-deployer detumbling (m = −k dB/dt) & RW unloading',
+  },
+  {
+    sensor: 'Miniature Reaction Wheel Triad (URSC)',
+    accuracy: '±0.005° Fine Nadir Hold',
+    rate: '15–60 mN·m·s Momentum Storage',
+    swap: '0.65 kg · 2.4 W Nominal',
+    notes: 'Auto-desaturation triggered above 80% momentum threshold',
+  },
+];
+
+const INSPACE_NGEP_COMPLIANCE = [
+  {
+    pillar: 'Orbital Debris & Post-Mission Disposal',
+    requirement: 'Natural decay ≤ 5 yrs (target) / ≤ 25 yrs max LEO; active drag sail or de-orbit thruster required above 550 km.',
+    authority: 'IN-SPACe NGeP & IADC Guidelines',
+  },
+  {
+    pillar: 'End-of-Life Energy Passivation',
+    requirement: 'Permanent battery charge-disconnect, residual propellant venting, and RF transmitter kill-command at EOL.',
+    authority: 'ISRO Safe & Sustainable Space Ops',
+  },
+  {
+    pillar: 'IS4OM NETRA Conjunction Screening',
+    requirement: 'Register TLE/ephemeris with ISRO IS4OM NETRA for automated daily collision avoidance (CDM) alerts.',
+    authority: 'IS4OM / ISTRAC Bengaluru',
+  },
+  {
+    pillar: 'RF Spectrum & ITU / WPC Filing',
+    requirement: 'S-Band (2025–2110 UL / 2200–2290 DL MHz) and X-Band (8025–8400 MHz) coordination via WPC & ITU-R.',
+    authority: 'DoT WPC / IN-SPACe Authorization',
+  },
+  {
+    pillar: 'Indian Orbital Platforms (POEM / SpaDeX / BAS-1)',
+    requirement: 'POEM PS4 hosted payload (28V regulated, MIL-STD-1553/UART); SpaDeX BDS 450mm docking & BAS-1 400 km 51.6° co-orbit safety corridor.',
+    authority: 'URSC / VSSC / HSFC Interfaces',
+  },
+];
+
 export const KnowledgeCenterModule: React.FC = () => {
+  const [activeTab, setActiveTab] = useState<'inspace-guide' | 'curriculum'>('inspace-guide');
   const [selectedId, setSelectedId] = useState<string>(TOPICS[0].id);
   const [answers, setAnswers] = useState<Record<string, number>>({});
 
@@ -207,25 +346,192 @@ export const KnowledgeCenterModule: React.FC = () => {
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-display font-semibold text-white tracking-tight">
-            Educational Aerospace Knowledge Center
+          <div className="text-xs font-mono text-amber-300 font-semibold">
+            INDIAN SPACE ECOSYSTEM · ISRO URSC / ISTRAC / LEOS / IN-SPACe
+          </div>
+          <h1 className="text-2xl font-display font-semibold text-white tracking-tight mt-0.5">
+            ISRO / IN-SPACe Resource Guide &amp; Aerospace Knowledge Center
           </h1>
           <p className="text-sm text-slate-400 mt-1">
-            Interactive engineering primers, governing equations, and concept self-checks covering CubeSat design and orbital operations.
+            Small-satellite bus standards, ISTRAC ground-segment specs, LEOS attitude sensors, IN-SPACe NGeP debris compliance, and interactive CubeSat primers.
           </p>
         </div>
-        <div className="text-xs font-mono text-slate-400">
-          {Object.keys(answers).filter((k) => {
-            const t = TOPICS.find((item) => item.id === k);
-            return t && answers[k] === t.correctIndex;
-          }).length}{' '}
-          / {TOPICS.length} Concept Checks Completed
+
+        {/* Section Switcher */}
+        <div className="flex items-center gap-1.5 p-1 bg-[#070c18] border border-slate-800 rounded-lg">
+          <button
+            type="button"
+            onClick={() => setActiveTab('inspace-guide')}
+            className={`px-3.5 py-1.5 text-xs font-mono font-semibold rounded-md transition-colors whitespace-nowrap ${
+              activeTab === 'inspace-guide'
+                ? 'bg-amber-500/20 text-amber-200 border border-amber-400/50'
+                : 'text-slate-400 hover:text-white border border-transparent'
+            }`}
+          >
+            ISRO / IN-SPACe Guide
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('curriculum')}
+            className={`px-3.5 py-1.5 text-xs font-mono font-semibold rounded-md transition-colors whitespace-nowrap ${
+              activeTab === 'curriculum'
+                ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-400/50'
+                : 'text-slate-400 hover:text-white border border-transparent'
+            }`}
+          >
+            CubeSat Curriculum ({TOPICS.length})
+          </button>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Topic Index */}
-        <div className="lg:col-span-4 bg-[#0c1220] border border-slate-800 rounded-xl p-4 space-y-1.5">
+      {activeTab === 'inspace-guide' && (
+        <div className="space-y-6">
+          {/* 1. URSC Small-Satellite Bus Standards */}
+          <div className="bg-[#0c1220] border border-slate-800 rounded-xl p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-display font-semibold text-white flex items-center gap-2">
+                <Cpu className="w-4 h-4 text-cyan-400" />
+                1. ISRO URSC Small-Satellite &amp; CubeSat Bus Standards
+              </h2>
+              <span className="text-xs font-mono text-cyan-300">PSLV / SSLV / POEM Qualified Envelopes</span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="text-slate-400 border-b border-slate-800">
+                  <tr>
+                    <th className="pb-2.5 font-medium">Bus Class</th>
+                    <th className="pb-2.5 font-medium">Envelope</th>
+                    <th className="pb-2.5 font-medium">Wet Mass</th>
+                    <th className="pb-2.5 font-medium">GaAs EPS Power</th>
+                    <th className="pb-2.5 font-medium">Structural Req</th>
+                    <th className="pb-2.5 font-medium">Mechanical / Data Interface</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/70 font-mono text-[11px]">
+                  {URSC_BUS_STANDARDS.map((row) => (
+                    <tr key={row.bus} className="hover:bg-slate-800/30">
+                      <td className="py-3 font-sans font-semibold text-white">{row.bus}</td>
+                      <td className="py-3 text-cyan-300">{row.dims}</td>
+                      <td className="py-3 text-slate-200">{row.mass}</td>
+                      <td className="py-3 text-amber-300">{row.power}</td>
+                      <td className="py-3 text-emerald-300">{row.stiffness}</td>
+                      <td className="py-3 font-sans text-slate-300">{row.interface}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* 2. ISTRAC S-Band / X-Band Ground Segment Parameters */}
+          <div className="bg-[#0c1220] border border-slate-800 rounded-xl p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-display font-semibold text-white flex items-center gap-2">
+                <Radio className="w-4 h-4 text-emerald-400" />
+                2. ISTRAC S-Band &amp; X-Band Ground-Segment Network Parameters
+              </h2>
+              <span className="text-xs font-mono text-emerald-300">
+                CCSDS 133.0-B-2 · S-Band 2200–2290 MHz · X-Band 8025–8400 MHz
+              </span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="text-slate-400 border-b border-slate-800">
+                  <tr>
+                    <th className="pb-2.5 font-medium">Code</th>
+                    <th className="pb-2.5 font-medium">ISTRAC Station</th>
+                    <th className="pb-2.5 font-medium">Coordinates</th>
+                    <th className="pb-2.5 font-medium">Antenna Dish</th>
+                    <th className="pb-2.5 font-medium">Figure of Merit (G/T)</th>
+                    <th className="pb-2.5 font-medium">Operational Role</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/70 font-mono text-[11px]">
+                  {ISTRAC_STATIONS_SPEC.map((st) => (
+                    <tr key={st.code} className="hover:bg-slate-800/30">
+                      <td className="py-2.5 font-bold text-emerald-300">{st.code}</td>
+                      <td className="py-2.5 font-sans font-semibold text-white">{st.station}</td>
+                      <td className="py-2.5 text-slate-300 tabular-nums">{st.coords}</td>
+                      <td className="py-2.5 text-cyan-300">{st.dish}</td>
+                      <td className="py-2.5 text-amber-300">{st.gt}</td>
+                      <td className="py-2.5 font-sans text-slate-300">{st.role}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* 3 & 4 Grid: LEOS Sensors + IN-SPACe NGeP Orbital Debris Compliance */}
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
+            {/* 3. LEOS Star-Tracker & Sun-Sensor Specs */}
+            <div className="xl:col-span-6 bg-[#0c1220] border border-slate-800 rounded-xl p-5 space-y-4">
+              <h2 className="text-base font-display font-semibold text-white flex items-center gap-2">
+                <Compass className="w-4 h-4 text-purple-400" />
+                3. LEOS Star-Tracker &amp; Attitude Sensor Specifications
+              </h2>
+              <div className="space-y-3">
+                {LEOS_SENSORS_SPEC.map((s) => (
+                  <div
+                    key={s.sensor}
+                    className="p-3.5 rounded-lg bg-[#070c18] border border-slate-800 space-y-1.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-display font-semibold text-white">{s.sensor}</span>
+                      <span className="text-[11px] font-mono text-purple-300">{s.swap}</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono">
+                      <span className="text-cyan-300">{s.accuracy}</span>
+                      <span className="text-slate-600">|</span>
+                      <span className="text-slate-300">{s.rate}</span>
+                    </div>
+                    <p className="text-xs text-slate-400">{s.notes}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* 4. IN-SPACe NGeP Orbital Debris Compliance & Orbital Platforms */}
+            <div className="xl:col-span-6 bg-[#0c1220] border border-slate-800 rounded-xl p-5 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-base font-display font-semibold text-white flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-amber-400" />
+                  4. IN-SPACe NGeP Compliance &amp; Orbital Platforms
+                </h2>
+                <Orbit className="w-4 h-4 text-cyan-400" />
+              </div>
+              <div className="space-y-3">
+                {INSPACE_NGEP_COMPLIANCE.map((item) => (
+                  <div
+                    key={item.pillar}
+                    className="p-3.5 rounded-lg bg-[#070c18] border border-slate-800 space-y-1"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-display font-semibold text-white">{item.pillar}</span>
+                      <span className="text-[10px] font-mono text-amber-300">{item.authority}</span>
+                    </div>
+                    <p className="text-xs text-slate-300 leading-relaxed">{item.requirement}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'curriculum' && (
+        <div className="space-y-4">
+          <div className="flex items-center justify-end text-xs font-mono text-slate-400">
+            {Object.keys(answers).filter((k) => {
+              const t = TOPICS.find((item) => item.id === k);
+              return t && answers[k] === t.correctIndex;
+            }).length}{' '}
+            / {TOPICS.length} Concept Checks Completed
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* Topic Index */}
+            <div className="lg:col-span-4 bg-[#0c1220] border border-slate-800 rounded-xl p-4 space-y-1.5">
           <div className="px-2 pb-2 text-xs font-medium text-slate-400 flex items-center gap-2">
             <BookOpen className="w-3.5 h-3.5 text-cyan-400" />
             Core CubeSat Curriculum ({TOPICS.length} Topics)
@@ -332,7 +638,9 @@ export const KnowledgeCenterModule: React.FC = () => {
             )}
           </div>
         </div>
-      </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
